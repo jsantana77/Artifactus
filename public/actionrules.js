@@ -1,3 +1,4 @@
+import { effAbilities } from "./races.js";
 /* The rules for using an attack or a spell on one or more targets: what kind of spell it is, how its damage scales, whether an attack
    hits, whether a target makes its saving throw, and how much damage that ends up as.
 
@@ -165,7 +166,7 @@ export function scaleSpell(profile, { level = 0, slot = null, casterLevel = 1 } 
 /* ---------- a character's numbers, worked out from their sheet ---------- */
 export function pcFromSheet(sheet) {
   const c = sheet?.char || {};
-  const ab = c.abilities || {};
+  const ab = effAbilities(c);   // the scores they typed plus their race
   const level = Math.min(20, Math.max(1, Number(c.info?.level) || 1));
   const prof = profBonus(level);
   const save = {};

@@ -1,3 +1,4 @@
+import { effAbilities, effSkills, raceBrief } from "./races.js";
 import { esc, TYPES } from "./common.js";
 import { cardHTML } from "./creatures.js";
 import { sg, ord, spellRow, section, bindOpenState } from "./statblock.js";
@@ -15,6 +16,8 @@ const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 export function pcStats(sheet) {
   if (!sheet) return null;
   const c = charOf(JSON.parse(JSON.stringify(sheet)));   // a copy: charOf fills in anything missing
+  c.abilities = effAbilities(c);   // (the copy gets the real scores: typed ones plus the race's, and the race's skills)
+  c.skills = effSkills(c);
   const P = profBonus(c.info.level);
   const save = (k) => mod(c.abilities[k]) + (c.saves[k] ? P : 0);
   const skill = (s) => mod(c.abilities[s[2]]) + P * (c.skills[s[0]] || 0);
@@ -71,7 +74,7 @@ export function pcCardHTML(e, sheet, opts = {}) {
     <p class="sc-sub">${esc(st.who || "Player character")}${String(c.info.player).trim() ? ` · played by ${esc(c.info.player)}` : ""}</p>
     <hr>
     ${opts.hpLine && e && (e.hp != null || e.maxHp != null) ? line("Hit Points", `${e.hp ?? "?"} / ${e.maxHp ?? "?"}`) : ""}${line("Armor Class", c.combat.ac)}${line("Speed", c.combat.speed)}${line("Initiative", sg(st.init))}${line("Proficiency", sg(P))}${line("Passive Perception", st.passive)}
-    ${Number(c.combat.tempHp) > 0 ? line("Temporary HP", c.combat.tempHp) : ""}
+    ${Number(c.combat.tempHp) > 0 ? line("Temporary HP", c.combat.tempHp) : ""}${raceBrief(c) ? line("Race", raceBrief(c)) : ""}
     <hr>
     <div class="sc-abil">${ABIL.map(([k]) => `<div><b>${k.toUpperCase()}</b><span>${c.abilities[k]} (${sg(mod(c.abilities[k]))})</span></div>`).join("")}</div>
     <hr>

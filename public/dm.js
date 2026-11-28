@@ -1,3 +1,4 @@
+import { effAbilities, raceView } from "./races.js";
 import { call, uid, esc, clamp, TYPES, OBJECT_ICONS, OBJECT_SHAPES, OBJECT_TINTS, OBJECT_PRESETS, STRUCT_SHAPES, MapView, pingColor, PING_TTL, defaultPersp, FT_PER_SQUARE, turnKey, MIN_SQUARE, autoLineWidth, OBJECT_MIN, OBJECT_MAX, PERSON_MIN, PERSON_MAX } from "./common.js";
 import { mountRoller, rand } from "./dice.js";
 import { SheetStore, mountBook, mountNotes, blankSheet } from "./sheet.js";
@@ -1449,7 +1450,7 @@ async function levelUpDialog(pids) {
     if (!e || e.type !== "pc" || !o) continue;
     if (!o.store.loaded) await o.store.load().catch(() => {});
     const c = charOf(JSON.parse(JSON.stringify(o.store.view)));
-    rows.push({ pid, e, store: o.store, level: clamp(Number(c.info.level) || 1, 1, LEVEL_MAX), cls: [String(c.info.class || "").trim(), String(c.info.subclass || "").trim() ? `(${String(c.info.subclass).trim()})` : ""].filter(Boolean).join(" "), info: classInfo(c.info.class, c.info.subclass), con: mod(c.abilities.con), hd: c.combat.hitDice });
+    rows.push({ pid, e, store: o.store, level: clamp(Number(c.info.level) || 1, 1, LEVEL_MAX), cls: [String(c.info.class || "").trim(), String(c.info.subclass || "").trim() ? `(${String(c.info.subclass).trim()})` : ""].filter(Boolean).join(" "), info: classInfo(c.info.class, c.info.subclass), con: mod(effAbilities(c).con) + (raceView(c)?.hp || 0), rhp: raceView(c)?.hp || 0, hd: c.combat.hitDice });
   }
   if (!rows.length) { toast("There are no player characters to level up."); return; }
   const sgn = (n) => (n >= 0 ? "+" : "−") + Math.abs(n);
@@ -1477,7 +1478,7 @@ async function levelUpDialog(pids) {
     const hpBox = fs.querySelector("[data-hp]");
     if (force || !fs.dataset.touched) hpBox.value = per && gained ? per * gained : 0;
     fs.querySelector("[data-hphint]").innerHTML = r.info
-      ? `${esc(r.info.name)} (d${r.info.die}): ${Math.floor(r.info.die / 2) + 1} on average ${sgn(r.con)} for Constitution is ${per} a level${gained > 1 ? `, for ${gained} levels` : ""}.
+      ? `${esc(r.info.name)} (d${r.info.die}): ${Math.floor(r.info.die / 2) + 1} on average ${sgn(r.con - r.rhp)} for Constitution${r.rhp ? ` and ${sgn(r.rhp)} from their race` : ""} is ${per} a level${gained > 1 ? `, for ${gained} levels` : ""}.
          ${r.info.multi ? "This looks like more than one class, so check it yourself. " : ""}<button type="button" class="btn small ghost" data-rollhp ${gained ? "" : "disabled"}>Roll the hit die instead</button>`
       : "I don't recognise this class, so type the hit points they gained.";
     const slots = gained || lv !== r.level ? slotsFor(r.info, lv) : null;

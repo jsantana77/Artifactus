@@ -56,6 +56,7 @@
 //   DELETE /api/join/CODE/PID             DM unlinks a character from the table
 // A DM proves who they are with either the table PIN or "acct:<token>" in the x-pin header; the token only
 // works for tables the account owns. Player requests for a locked character carry the header x-player.
+import { raceById } from "../../public/races.js";
 import { getStore } from "@netlify/blobs";
 import { classifySpell, resolveAction, summarize, pcFromSheet, parseBonus, parseDamageText, parseAc, parseSaveList, modOf } from "../../public/actionrules.js";
 
@@ -182,6 +183,20 @@ const num = (v, lo, hi, def) => { const n = Math.round(Number(v)); return Number
 const rid = () => Math.random().toString(36).slice(2, 9);
 
 /* The character sheet proper: identity, abilities, saves, skills, combat numbers, attacks, text. */
+/* Which race a character has, and the choices made for it. Only races we know are kept; the bonuses are worked out from these, never stored. */
+function cleanRace(r) {
+  const known = typeof r?.id === "string" ? raceById(r.id) : null, id = known ? r.id : r?.id === "custom" ? "custom" : "";
+  const picks = {};
+  if (known) for (const ch of known.choices) {
+    const v = r.picks?.[ch.key];
+    if (ch.kind === "opt") { if (ch.options.some((o) => o.id === v)) picks[ch.key] = v; }
+    else picks[ch.key] = (Array.isArray(v) ? v : []).slice(0, ch.count).map((x) => str(x, 20));
+  }
+  const custom = {};
+  if (id === "custom") for (const k of ABIL) { const n = num(r?.custom?.[k], -10, 10, 0); if (n) custom[k] = n; }
+  return { id, picks, custom };
+}
+
 function cleanChar(c) {
   c = c && typeof c === "object" ? c : {};
   const info = c.info || {}, ab = c.abilities || {}, sv = c.saves || {}, sk = c.skills || {};
@@ -191,6 +206,7 @@ function cleanChar(c) {
   const skills = {};
   for (const k of SKILL_KEYS) { const v = num(sk[k], 0, 2, 0); if (v) skills[k] = v; }
   return {
+    race: cleanRace(c.race),
     info: {
       class: str(info.class, 40), subclass: str(info.subclass, 60), race: str(info.race, 40), background: str(info.background, 40),
       alignment: str(info.alignment, 40), player: str(info.player, 40), xp: str(info.xp, 20), level: num(info.level, 1, 20, 1),

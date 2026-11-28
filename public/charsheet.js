@@ -1,3 +1,4 @@
+import { RACES, RACE_GROUPS, ABK, ABIL_NAMES, SKILL_NAMES, raceView, effAbilities, effSkills, raceSkills, asiText, applyRace, setPick } from "./races.js";
 import { CLASS_LIST, SUBCLASSES, classNamed, subclassNamed } from "./subclasses.js";
 import { esc, uid } from "./common.js";
 import { rand, rollExpr, describe } from "./dice.js";
@@ -18,6 +19,7 @@ const PROF_MARK = ["○", "●", "◉"];
 
 export const blankChar = () => ({
   info: { class: "", subclass: "", race: "", background: "", alignment: "", player: "", xp: "", level: 1 },
+  race: { id: "", picks: {}, custom: {} },
   abilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
   saves: { str: false, dex: false, con: false, int: false, wis: false, cha: false },
   skills: {},
@@ -52,18 +54,19 @@ const sg = (n) => (n >= 0 ? "+" : "−") + Math.abs(n);
 function calcNum(key, c) {
   const P = profBonus(c.info.level);
   const [type, k] = key.split(":");
+  const ab = effAbilities(c), sk = effSkills(c);   // the base scores plus the race
   switch (type) {
     case "prof": return P;
-    case "mod": return mod(c.abilities[k]);
-    case "save": return mod(c.abilities[k]) + (c.saves[k] ? P : 0);
+    case "mod": return mod(ab[k]);
+    case "save": return mod(ab[k]) + (c.saves[k] ? P : 0);
     case "skill": {
       const s = SKILLS.find((x) => x[0] === k);
-      return mod(c.abilities[s[2]]) + P * (c.skills[k] || 0);
+      return mod(ab[s[2]]) + P * (sk[k] || 0);
     }
-    case "init": return mod(c.abilities.dex) + c.combat.initMisc;
-    case "passive": return 10 + mod(c.abilities.wis) + P * (c.skills.perception || 0);
-    case "dc": return c.cast ? 8 + P + mod(c.abilities[c.cast]) : null;
-    case "atk": return c.cast ? P + mod(c.abilities[c.cast]) : null;
+    case "init": return mod(ab.dex) + c.combat.initMisc;
+    case "passive": return 10 + mod(ab.wis) + P * (sk.perception || 0);
+    case "dc": return c.cast ? 8 + P + mod(ab[c.cast]) : null;
+    case "atk": return c.cast ? P + mod(ab[c.cast]) : null;
     default: return null;
   }
 }
@@ -122,6 +125,41 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
           <input type="text" data-p="info.subclass" value="${esc(sub)}" maxlength="60" placeholder="Your subclass" aria-label="Your subclass" ${otherSub ? "" : "hidden"}>`
         : `<input type="text" data-p="info.subclass" value="${esc(sub)}" maxlength="60" placeholder="Subclass (optional)" aria-label="Subclass">`}</label>`;
   };
+  /* Race: choose from the lists (2024 species, 2014 races and later books), or Other for one of your own. What was typed in the old
+     Race box is kept (shown as "Typed in") and gets no bonuses until a race is chosen, so nobody's numbers change by surprise. */
+  const raceField = (c) => {
+    const id = c.race?.id || "", typed = String(c.info.race || "").trim(), rv2 = raceView(c);
+    const opt = (r) => `<option value="${r.id}" ${r.id === id ? "selected" : ""}>${esc(r.name)}${r.group === "2014" ? ` (${esc(r.src)})` : ""}</option>`;
+    const choose = `<option value="" ${id ? "" : "selected"}>${typed && !id ? `Typed in: ${esc(typed)}` : "Choose…"}</option>`;
+    const groups = RACE_GROUPS.map((g) => `<optgroup label="${g.label}">${RACES.filter((r) => r.group === g.id).map(opt).join("")}</optgroup>`).join("");
+    const choices = rv2 && rv2.e ? raceChoices(c, rv2) : "";
+    const custom = id === "custom"
+      ? `<div class="rcustom"><small>Bonuses from your race:</small>${ABIL.map(([k]) => `<label class="cf mini"><span>${k.toUpperCase()}</span><input type="number" inputmode="numeric" data-p="race.custom.${k}" data-t="num" data-min="-10" data-max="10" value="${Number(c.race.custom?.[k]) || 0}"></label>`).join("")}</div>` : "";
+    return `<label class="cf racefield"><span>Race</span><select data-race aria-label="Race">${choose}${groups}<option value="custom" ${id === "custom" ? "selected" : ""}>Other (type your own)</option></select>
+        ${id === "custom" ? `<input type="text" data-p="info.race" value="${esc(c.info.race)}" maxlength="40" placeholder="Your race" aria-label="Your race">` : ""}</label>
+      ${choices}${custom}`;
+  };
+  const raceChoices = (c, v) => {
+    const picks = c.race.picks || {};
+    return v.e.choices.map((ch) => {
+      if (ch.kind === "opt") {
+        const cur = picks[ch.key] || "";
+        return `<label class="cf"><span>${esc(ch.label)}</span><select data-rc="${ch.key}:0"><option value="">Choose…</option>${ch.options.map((o) => `<option value="${o.id}" ${o.id === cur ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select></label>`;
+      }
+      const cur = [].concat(picks[ch.key] || []);
+      const list = ch.kind === "abil" ? ABK.filter((k) => !ch.not.includes(k)).map((k) => [k, ABIL_NAMES[k]]) : (ch.from || Object.keys(SKILL_NAMES)).map((k) => [k, SKILL_NAMES[k]]);
+      return Array.from({ length: ch.count }, (_, i) => `<label class="cf"><span>${esc(ch.label)}${ch.count > 1 ? ` (${i + 1})` : ""}</span><select data-rc="${ch.key}:${i}"><option value="">Choose…</option>${list.map(([k, n]) => `<option value="${k}" ${cur[i] === k ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`).join("");
+    }).join("");
+  };
+  /* What the race gives: worked out from the race itself, so it is always right and can't go stale. */
+  const raceBox = (c, v) => {
+    if (v.custom) return `<p class="hint">A race of your own: its bonuses are the numbers you entered under Basics. Put its traits under Features.</p>`;
+    const facts = [`Size ${v.size}`, `Speed ${v.speedText}`, v.dv ? `Darkvision ${v.dv} ft` : "", v.langs ? `Languages: ${v.langs}` : ""].filter(Boolean).join(" · ");
+    const grants = [asiText(v.asi) ? `Ability bonuses: ${asiText(v.asi)}` : "", Object.keys(v.skills).length ? `Skills: ${Object.keys(v.skills).map((k) => SKILL_NAMES[k]).join(", ")}` : "",
+      v.res.length ? `Resistances: ${v.res.join(", ")}` : "", v.hp ? `+${v.hp} hit point per level` : ""].filter(Boolean).join(" · ");
+    return `<p class="rline"><b>${esc(v.name)}</b> <small>${esc(v.src)}</small></p><p class="rline">${esc(facts)}</p>${grants ? `<p class="rline">${esc(grants)}</p>` : ""}
+      ${v.note ? `<p class="hint">${esc(v.note)}</p>` : ""}<dl class="rtraits">${v.traits.map(([n, t]) => `<dt>${esc(n)}</dt><dd>${esc(t)}</dd>`).join("")}</dl>`;
+  };
   const text = (label, path, val, extra = "") =>
     `<label class="cf"><span>${label}</span><input type="text" data-p="${path}" value="${esc(val)}" ${extra}></label>`;
   const number = (label, path, val, min, max) =>
@@ -161,10 +199,11 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     const c = charOf(store.view);
     const i = c.info, cb = c.combat;
 
+    const rv = raceView(c);
     const basics = `<div class="cgrid">
       ${classFields(i)}
       ${number("Level", "info.level", i.level, 1, 20)}
-      ${text("Race", "info.race", i.race, 'maxlength="40"')}
+      ${raceField(c)}
       ${text("Background", "info.background", i.background, 'maxlength="40"')}
       ${text("Alignment", "info.alignment", i.alignment, 'maxlength="40"')}
       ${text("Experience", "info.xp", i.xp, 'maxlength="20"')}
@@ -195,14 +234,16 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
       <div class="abil">
         <label class="cf"><span>${name}</span>
           <input type="number" inputmode="numeric" data-p="abilities.${k}" data-t="num" data-min="1" data-max="30" value="${c.abilities[k]}"></label>
+        ${rv ? `<div class="abrace" data-abrace="${k}"></div>` : ""}
         <div class="amod">${rollBtn("mod:" + k, name + " check")}</div>
         <div class="saverow"><label class="check"><input type="checkbox" data-p="saves.${k}" data-t="bool" ${c.saves[k] ? "checked" : ""}> Save</label>${rollBtn("save:" + k, name + " save")}</div>
       </div>`).join("")}</div>`;
 
+    const skEff = effSkills(c), skRace = raceSkills(c);
     const skills = `<div class="skills">${SKILLS.map(([k, name, ab]) => {
-      const lv = c.skills[k] || 0;
+      const lv = skEff[k] || 0, fromRace = !!skRace[k] && (c.skills[k] || 0) < skRace[k];
       return `<div class="skill">
-        <button type="button" class="pipbtn" data-act="skill" data-k="${k}" aria-label="${name}: ${PROF_LABEL[lv]}. Tap to change">${PROF_MARK[lv]}</button>
+        <button type="button" class="pipbtn ${fromRace ? "fromrace" : ""}" data-act="skill" data-k="${k}" ${fromRace ? 'title="Proficient from your race"' : ""} aria-label="${name}: ${PROF_LABEL[lv]}${fromRace ? " (from your race)" : ""}. Tap to change">${PROF_MARK[lv]}</button>
         <span class="sk">${name} <small>${ab.toUpperCase()}</small></span>${rollBtn("skill:" + k, name)}
       </div>`;
     }).join("")}</div><p class="hint">Tap a bonus to roll it. Tap the circle to cycle: not proficient, proficient, expertise.</p>`;
@@ -243,6 +284,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
       <div class="bookhead"><h3>Character sheet</h3><span class="sync" data-status>${STATUS[store.status]}</span></div>
       ${rollbarHTML()}
       ${section("basics", "Basics", basics)}
+      ${rv ? section("race", "Racial traits", raceBox(c, rv)) : ""}
       ${section("combat", "Hit points and combat", combat)}
       ${section("abilities", "Abilities and saving throws", abilities)}
       ${section("skills", "Skills", skills)}
@@ -256,6 +298,11 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
 
   function updateDerived() {
     const c = charOf(store.view);
+    const rvNow = raceView(c), eff = effAbilities(c);
+    root.querySelectorAll("[data-abrace]").forEach((el) => {
+      const k = el.dataset.abrace, b = rvNow?.asi[k] || 0;
+      el.innerHTML = b ? `<small>${b > 0 ? "+" : "−"}${Math.abs(b)} race</small> <b>= ${eff[k]}</b>` : "";
+    });
     root.querySelectorAll("[data-calc]").forEach((el) => {
       el.textContent = calc(el.dataset.calc, c);
       if (el.dataset.roll) el.setAttribute("aria-label", `Roll ${el.dataset.label}, ${el.textContent}`);
@@ -360,6 +407,19 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
 
   const onEdit = (e) => {
     const el = e.target;
+    if (el.dataset.race !== undefined) {   // choosing a race: its bonuses, speed and traits apply at once
+      const v = el.value;
+      store.mutate((d) => applyRace(charOf(d), v), { key: "c:race", delay: 150 });
+      if (v && v !== "custom") open.add("race");   // show what the race gave them
+      render(true);   // (the sheet doesn't redraw by itself while this box has focus)
+      return;
+    }
+    if (el.dataset.rc !== undefined) {     // a choice the race asks for
+      const [key, i] = el.dataset.rc.split(":");
+      store.mutate((d) => setPick(charOf(d), key, Number(i), el.value), { key: "c:rc:" + el.dataset.rc, delay: 150 });
+      render(true);
+      return;
+    }
     if (el.dataset.cls !== undefined || el.dataset.sub !== undefined) {   // the Class and Subclass choices
       const isClass = el.dataset.cls !== undefined, v = el.value;
       const box = el.closest("label").querySelector(isClass ? 'input[data-p="info.class"]' : 'input[data-p="info.subclass"]');
@@ -408,7 +468,11 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     if (act === "deathroll") { rollDeathSave(); return; }
     if (act === "skill") {
       const k = b.dataset.k;
-      store.mutate((d) => { const s = charOf(d).skills; s[k] = ((s[k] || 0) + 1) % 3; if (!s[k]) delete s[k]; });
+      store.mutate((d) => {
+        const ch = charOf(d), s = ch.skills, r = raceSkills(ch)[k] || 0;
+        s[k] = r ? ((s[k] || 0) >= 2 ? 0 : 2) : ((s[k] || 0) + 1) % 3;   // a skill the race gives goes straight to expertise, then back
+        if (!s[k]) delete s[k];
+      });
     } else if (act === "ds") {
       const k = b.dataset.k, i = Number(b.dataset.i);
       store.mutate((d) => { const cb = charOf(d).combat; cb[k] = cb[k] > i ? i : i + 1; });

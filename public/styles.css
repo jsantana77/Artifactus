@@ -866,3 +866,17 @@ dialog.actdlg::backdrop{background:rgba(5,8,14,.62)}
 /* the Class and Subclass choices on the sheet */
 .cf [hidden]{display:none!important}
 .cf select+input{margin-top:.35rem}
+
+/* race and species */
+.racefield select+input{margin-top:.35rem}
+.rcustom{grid-column:1/-1;display:flex;gap:.5rem;flex-wrap:wrap;align-items:flex-end}
+.rcustom>small{flex:1 1 100%;color:var(--mute)}
+.cf.mini{width:4.2rem}
+.abrace{font-size:.82rem;color:var(--mute);text-align:center;min-height:0}
+.abrace:empty{display:none}
+.abrace b{color:var(--brass)}
+.pipbtn.fromrace{color:var(--brass)}
+.rline{margin:.2rem 0}
+.rtraits{margin:.4rem 0 0}
+.rtraits dt{font-weight:600;margin-top:.45rem}
+.rtraits dd{margin:.1rem 0 0;color:var(--mute)}
