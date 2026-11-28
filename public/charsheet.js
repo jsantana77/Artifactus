@@ -111,7 +111,12 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
         <option value="" ${cur ? "" : "selected"}>Choose…</option>${CLASS_LIST.map((c) => `<option value="${c}" ${c === known ? "selected" : ""}>${c}</option>`).join("")}
         <option value="__other" ${otherClass ? "selected" : ""}>Other (type your own)</option></select>
         <input type="text" data-p="info.class" value="${esc(cur)}" maxlength="40" placeholder="Your class" aria-label="Your class" ${otherClass ? "" : "hidden"}></label>
-      <label class="cf"><span>Subclass</span>${known
+      ${subclassLabel(i)}`;
+  };
+  const subclassLabel = (i) => {
+    const cur = String(i.class || "").trim(), sub = String(i.subclass || "").trim();
+    const known = classNamed(cur), knownSub = known ? subclassNamed(known, sub) : "", otherSub = !!sub && !knownSub;
+    return `<label class="cf"><span>Subclass</span>${known
         ? `<select data-sub aria-label="Subclass"><option value="">None yet</option>${SUBCLASSES[known].map(([n, src]) => `<option value="${esc(n)}" ${n === knownSub ? "selected" : ""}>${esc(n)}${src ? ` (${esc(src)})` : ""}</option>`).join("")}
           <option value="__other" ${otherSub ? "selected" : ""}>Other (type your own)</option></select>
           <input type="text" data-p="info.subclass" value="${esc(sub)}" maxlength="60" placeholder="Your subclass" aria-label="Your subclass" ${otherSub ? "" : "hidden"}>`
@@ -369,6 +374,12 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
       }
       box.hidden = true;
       store.mutate((d) => { const ch = charOf(d); if (isClass) { ch.info.class = v; if (!subclassNamed(v, ch.info.subclass)) ch.info.subclass = ""; } else ch.info.subclass = v; }, { key: isClass ? "c:info.class" : "c:info.subclass", delay: 150 });
+      if (isClass) {   // the Subclass list follows the class right away
+        const tmp = document.createElement("div");
+        tmp.innerHTML = subclassLabel(charOf(store.view).info);
+        const old = root.querySelectorAll(".cgrid > label.cf")[1];
+        if (old && tmp.firstElementChild) old.replaceWith(tmp.firstElementChild);
+      }
       return;
     }
     if (el.dataset.p) {
