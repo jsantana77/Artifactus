@@ -20,7 +20,8 @@ export function pcStats(sheet) {
   const skill = (s) => mod(c.abilities[s[2]]) + P * (c.skills[s[0]] || 0);
   const slots = Object.keys(sheet.slots || {}).map(Number).filter((l) => sheet.slots[l]?.max > 0).sort((a, b) => a - b)
     .map((l) => ({ level: l, max: sheet.slots[l].max, left: Math.max(0, sheet.slots[l].max - (sheet.slots[l].used || 0)) }));
-  const who = [c.info.level ? `Level ${c.info.level}` : "", c.info.race, c.info.class].filter((x) => String(x).trim()).join(" ");
+  const cls = [c.info.class, String(c.info.subclass || "").trim() ? `(${String(c.info.subclass).trim()})` : ""].filter((x) => String(x).trim()).join(" ");
+  const who = [c.info.level ? `Level ${c.info.level}` : "", c.info.race, cls].filter((x) => String(x).trim()).join(" ");
   return {
     c, P, who, slots, ac: c.combat.ac, speed: c.combat.speed,
     init: mod(c.abilities.dex) + (Number(c.combat.initMisc) || 0),

@@ -1,3 +1,4 @@
+import { CLASS_LIST, SUBCLASSES, classNamed, subclassNamed } from "./subclasses.js";
 import { esc, uid } from "./common.js";
 import { rand, rollExpr, describe } from "./dice.js";
 
@@ -16,7 +17,7 @@ const PROF_LABEL = ["not proficient", "proficient", "expertise"];
 const PROF_MARK = ["○", "●", "◉"];
 
 export const blankChar = () => ({
-  info: { class: "", race: "", background: "", alignment: "", player: "", xp: "", level: 1 },
+  info: { class: "", subclass: "", race: "", background: "", alignment: "", player: "", xp: "", level: 1 },
   abilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
   saves: { str: false, dex: false, con: false, int: false, wis: false, cha: false },
   skills: {},
@@ -100,6 +101,22 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
   let hpMsg = "";
   let lastRoll = null, how = "normal", lastAtk = null;   // the roll bar: last result, advantage setting, last attack roll
 
+  /* Class and subclass: choose from the lists, or "Other" and type your own. Whatever was already typed in the Class box is kept:
+     a class that isn't in the list shows as "Other" with its text. */
+  const classFields = (i) => {
+    const cur = String(i.class || "").trim(), sub = String(i.subclass || "").trim();
+    const known = classNamed(cur), knownSub = known ? subclassNamed(known, sub) : "";
+    const otherClass = !!cur && !known, otherSub = !!sub && !knownSub;
+    return `<label class="cf"><span>Class</span><select data-cls aria-label="Class">
+        <option value="" ${cur ? "" : "selected"}>Choose…</option>${CLASS_LIST.map((c) => `<option value="${c}" ${c === known ? "selected" : ""}>${c}</option>`).join("")}
+        <option value="__other" ${otherClass ? "selected" : ""}>Other (type your own)</option></select>
+        <input type="text" data-p="info.class" value="${esc(cur)}" maxlength="40" placeholder="Your class" aria-label="Your class" ${otherClass ? "" : "hidden"}></label>
+      <label class="cf"><span>Subclass</span>${known
+        ? `<select data-sub aria-label="Subclass"><option value="">None yet</option>${SUBCLASSES[known].map(([n, src]) => `<option value="${esc(n)}" ${n === knownSub ? "selected" : ""}>${esc(n)}${src ? ` (${esc(src)})` : ""}</option>`).join("")}
+          <option value="__other" ${otherSub ? "selected" : ""}>Other (type your own)</option></select>
+          <input type="text" data-p="info.subclass" value="${esc(sub)}" maxlength="60" placeholder="Your subclass" aria-label="Your subclass" ${otherSub ? "" : "hidden"}>`
+        : `<input type="text" data-p="info.subclass" value="${esc(sub)}" maxlength="60" placeholder="Subclass (optional)" aria-label="Subclass">`}</label>`;
+  };
   const text = (label, path, val, extra = "") =>
     `<label class="cf"><span>${label}</span><input type="text" data-p="${path}" value="${esc(val)}" ${extra}></label>`;
   const number = (label, path, val, min, max) =>
@@ -140,7 +157,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     const i = c.info, cb = c.combat;
 
     const basics = `<div class="cgrid">
-      ${text("Class", "info.class", i.class, 'maxlength="40"')}
+      ${classFields(i)}
       ${number("Level", "info.level", i.level, 1, 20)}
       ${text("Race", "info.race", i.race, 'maxlength="40"')}
       ${text("Background", "info.background", i.background, 'maxlength="40"')}
@@ -338,6 +355,22 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
 
   const onEdit = (e) => {
     const el = e.target;
+    if (el.dataset.cls !== undefined || el.dataset.sub !== undefined) {   // the Class and Subclass choices
+      const isClass = el.dataset.cls !== undefined, v = el.value;
+      const box = el.closest("label").querySelector(isClass ? 'input[data-p="info.class"]' : 'input[data-p="info.subclass"]');
+      if (v === "__other") {   // what they type is saved as they type it; the box starts empty if it was holding a listed choice
+        const held = isClass ? classNamed(box.value) : subclassNamed(classNamed(store.view.char?.info?.class), box.value);
+        if (held) box.value = "";
+        if (isClass) {   // a class of their own has no list of subclasses: the Subclass choice becomes a plain box
+          const lab = root.querySelectorAll(".cgrid > label.cf")[1];
+          if (lab && lab.querySelector("select[data-sub]")) lab.innerHTML = `<span>Subclass</span><input type="text" data-p="info.subclass" value="${esc(charOf(store.view).info.subclass || "")}" maxlength="60" placeholder="Subclass (optional)" aria-label="Subclass">`;
+        }
+        box.hidden = false; box.focus(); return;
+      }
+      box.hidden = true;
+      store.mutate((d) => { const ch = charOf(d); if (isClass) { ch.info.class = v; if (!subclassNamed(v, ch.info.subclass)) ch.info.subclass = ""; } else ch.info.subclass = v; }, { key: isClass ? "c:info.class" : "c:info.subclass", delay: 150 });
+      return;
+    }
     if (el.dataset.p) {
       const path = el.dataset.p;
       const val = read(el);

@@ -1449,7 +1449,7 @@ async function levelUpDialog(pids) {
     if (!e || e.type !== "pc" || !o) continue;
     if (!o.store.loaded) await o.store.load().catch(() => {});
     const c = charOf(JSON.parse(JSON.stringify(o.store.view)));
-    rows.push({ pid, e, store: o.store, level: clamp(Number(c.info.level) || 1, 1, LEVEL_MAX), cls: String(c.info.class || "").trim(), info: classInfo(c.info.class), con: mod(c.abilities.con), hd: c.combat.hitDice });
+    rows.push({ pid, e, store: o.store, level: clamp(Number(c.info.level) || 1, 1, LEVEL_MAX), cls: [String(c.info.class || "").trim(), String(c.info.subclass || "").trim() ? `(${String(c.info.subclass).trim()})` : ""].filter(Boolean).join(" "), info: classInfo(c.info.class, c.info.subclass), con: mod(c.abilities.con), hd: c.combat.hitDice });
   }
   if (!rows.length) { toast("There are no player characters to level up."); return; }
   const sgn = (n) => (n >= 0 ? "+" : "−") + Math.abs(n);

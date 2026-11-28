@@ -15,15 +15,19 @@ const CLASSES = {
   rogue: { name: "Rogue", die: 8 },
   sorcerer: { name: "Sorcerer", die: 6, caster: "full" },
   warlock: { name: "Warlock", die: 8, caster: "pact" },
+  psion: { name: "Psion", die: 6 },
   wizard: { name: "Wizard", die: 6, caster: "full" },
   artificer: { name: "Artificer", die: 8, caster: "artificer" },
 };
 
 /* Read a class out of what a player typed ("Wizard", "Wizard (Evocation)", "Eldritch Knight"). Null when it isn't one we know.
    `multi` is set when it looks like more than one class, where a single table would be wrong. */
-export function classInfo(text) {
-  const t = String(text || "").toLowerCase();
+export function classInfo(text, sub = "") {
+  let t = String(text || "").toLowerCase();
   if (!t.trim()) return null;
+  const s = String(sub || "").toLowerCase();   // a Fighter or Rogue becomes a third caster through a subclass
+  if (/\bfighter\b/.test(t) && /eldritch\s+knight/.test(s)) t += " eldritch knight";
+  else if (/\brogue\b/.test(t) && /arcane\s+trickster/.test(s)) t += " arcane trickster";
   const found = [];
   if (/eldritch\s+knight/.test(t)) found.push({ name: "Eldritch Knight", die: 10, caster: "third", at: t.search(/eldritch\s+knight/) });
   else if (/arcane\s+trickster/.test(t)) found.push({ name: "Arcane Trickster", die: 8, caster: "third", at: t.search(/arcane\s+trickster/) });

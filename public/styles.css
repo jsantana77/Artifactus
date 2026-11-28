@@ -862,3 +862,7 @@ dialog.actdlg::backdrop{background:rgba(5,8,14,.62)}
 .panoname input{width:100%}
 .panoname small{color:var(--mute)}
 .panobtns{grid-column:1/-1;display:flex;gap:.4rem;flex-wrap:wrap}
+
+/* the Class and Subclass choices on the sheet */
+.cf [hidden]{display:none!important}
+.cf select+input{margin-top:.35rem}

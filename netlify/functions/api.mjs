@@ -192,7 +192,7 @@ function cleanChar(c) {
   for (const k of SKILL_KEYS) { const v = num(sk[k], 0, 2, 0); if (v) skills[k] = v; }
   return {
     info: {
-      class: str(info.class, 40), race: str(info.race, 40), background: str(info.background, 40),
+      class: str(info.class, 40), subclass: str(info.subclass, 60), race: str(info.race, 40), background: str(info.background, 40),
       alignment: str(info.alignment, 40), player: str(info.player, 40), xp: str(info.xp, 20), level: num(info.level, 1, 20, 1),
     },
     abilities, saves, skills,
