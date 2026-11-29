@@ -8,6 +8,8 @@ import { SheetStore, mountBook, mountNotes } from "./sheet.js";
 import { mountChar, charOf } from "./charsheet.js";
 import { gearSummary, syncGearFromItems, gearAttack, weaponOf } from "./gear.js";
 import { engagedIds } from "./engage.js";
+import { placeArea } from "./aoeui.js";
+import { ridersFor } from "./riders.js";
 import { Library } from "./library.js";
 import { CAMPAIGN_FIELDS, SESSION_FIELDS, prettyDate } from "./campaign.js";
 
@@ -37,14 +39,20 @@ let mod = parseInt(localStorage.getItem("mod:" + room)) || 0;
 /* ---------- who am I: logging in to a character ---------- */
 const LKEY = "login:" + room;
 const WKEY = "watch:" + room;
-let session = JSON.parse(localStorage.getItem(LKEY) || "null");   // { pid, name, token }
+let session = JSON.parse(localStorage.getItem(LKEY) || "null");   // { pid, name, token }: the character being played now
 let me = session?.pid || "";
+const LSKEY = "logins:" + room;   // every character this browser plays in this campaign
+let sessions = (() => { try { return JSON.parse(localStorage.getItem(LSKEY) || "[]"); } catch { return []; } })();
+if (session && !sessions.some((s) => s.pid === session.pid)) sessions.push(session);
+const keepSession = (s) => { const i = sessions.findIndex((x) => x.pid === s.pid); if (i >= 0) sessions[i] = { ...sessions[i], ...s }; else sessions.push(s); localStorage.setItem(LSKEY, JSON.stringify(sessions)); };
+const dropSession = (pid) => { sessions = sessions.filter((x) => x.pid !== pid); localStorage.setItem(LSKEY, JSON.stringify(sessions)); };
 let loginNote = "";
 let inviteChar = params.get("c") || "";
 const account = getAccount();   // signed in with an account? Then characters from its library log in without a PIN
 const auth = () => (session?.viaAccount && account ? { acct: account.token } : { token: session?.token || undefined });
 
 function saveSession(s) {
+  if (s) keepSession(s);
   session = s;
   me = s?.pid || "";
   if (s) localStorage.setItem(LKEY, JSON.stringify(s)); else localStorage.removeItem(LKEY);
@@ -58,13 +66,45 @@ function saveSession(s) {
 
 function logout(note) {
   loginNote = note || "";
+  if (session) dropSession(session.pid);
+  const next = sessions[0];
+  if (next) { saveSession(next); mapMsg(`${note ? note + " " : ""}You're playing ${next.name} now.`); return; }   // another of their characters carries on
   saveSession(null);
   sessionStorage.removeItem(WKEY);
   openLogin();
 }
 
+/* Several characters in one campaign: a list to switch between, add to, or log out of. */
+function openSwitcher() {
+  if (!sessions.length) { openLogin(); return; }
+  syncAccountChars();
+  loginDlg.innerHTML = `<h2>Your characters here</h2>
+    <ul class="chars" id="whoList">${sessions.map((s) => { const here = st?.ents.some((e) => e.id === s.pid); return `
+      <li class="whorow"><button class="btn charbtn ${s.pid === me ? "on" : ""}" type="button" data-play="${s.pid}" ${s.pid === me ? 'aria-current="true"' : ""}><span>${esc(s.name)}</span><small>${s.pid === me ? "playing now" : here ? "switch to" : "not on this map"}</small></button>
+        <button class="btn small ghost" type="button" data-drop="${s.pid}" title="Log out of ${esc(s.name)} on this device">Log out</button></li>`; }).join("")}</ul>
+    <p class="hint">In combat, when it's one of your characters' turns, you switch to them by themselves.</p>
+    <div class="dlg-actions"><button class="btn" type="button" data-addchar>Add another character</button><button class="btn ghost" type="button" data-closewho>Close</button></div>`;
+  if (!loginDlg.open) loginDlg.showModal();
+}
+function switchTo(pid) {
+  const s = sessions.find((x) => x.pid === pid);
+  if (s && pid !== me) saveSession(s);
+}
+/* An account that plays several characters here brings them all. */
+let accountSynced = false;
+async function syncAccountChars() {
+  if (!account || accountSynced) return;
+  accountSynced = true;
+  try {
+    const r = await call(`playerlogin/${room}`, { method: "POST", body: {}, acct: account.token });
+    for (const ch of r.chars || [{ pid: r.pid, name: r.name }]) if (!sessions.some((x) => x.pid === ch.pid)) keepSession({ pid: ch.pid, name: ch.name, token: null, viaAccount: true });
+    updateWho();
+  } catch { accountSynced = false; }
+}
+
 function updateWho() {
-  $("#whoBtn").textContent = session ? session.name : "Log in";
+  $("#whoBtn").textContent = session ? `${session.name}${sessions.length > 1 ? ` (${sessions.length})` : ""}` : "Log in";
+  $("#whoBtn").title = sessions.length > 1 ? "Switch between your characters" : "";
 }
 
 const loginDlg = $("#loginDlg");
@@ -80,6 +120,7 @@ function openLogin(preselect) {
     ${pcs.length ? `<ul class="chars" id="charList">${pcs.map((p) => `
       <li>${p.acct
         ? `<button class="btn charbtn" type="button" disabled><span>${esc(p.name)}</span><small>Played by ${esc(p.player || "a player")}</small></button>`
+        : sessions.some((s) => s.pid === p.id) ? `<button class="btn charbtn" type="button" data-play="${p.id}"><span>${esc(p.name)}</span><small>yours: switch to</small></button>`
         : `<button class="btn charbtn" type="button" data-pid="${p.id}"><span>${esc(p.name)}</span><small>${p.locked ? "PIN" : "Open"}</small></button>`}</li>`).join("")}</ul>`
       : '<p class="empty">Your DM hasn\'t added any player characters yet.</p>'}
     <form id="pinForm" hidden>
@@ -128,6 +169,11 @@ async function submitLogin(pin) {
 }
 
 loginDlg.addEventListener("click", (e) => {
+  const pl = e.target.closest("[data-play]"), dr = e.target.closest("[data-drop]");
+  if (pl) { loginDlg.close(); switchTo(pl.dataset.play); return; }
+  if (dr) { const pid = dr.dataset.drop; dropSession(pid); if (pid === me) { const next = sessions[0]; saveSession(next || null); if (!next) { openLogin(); return; } } updateWho(); openSwitcher(); return; }
+  if (e.target.closest("[data-addchar]")) { openLogin(); return; }
+  if (e.target.closest("[data-closewho]")) { loginDlg.close(); return; }
   const c = e.target.closest("[data-pid]");
   if (c) choose(c.dataset.pid);
   else if (e.target.id === "pinBack") { $("#pinForm").hidden = true; $("#charList").hidden = false; $("#loginMsg").textContent = ""; }
@@ -135,11 +181,7 @@ loginDlg.addEventListener("click", (e) => {
 });
 loginDlg.addEventListener("submit", (e) => { e.preventDefault(); submitLogin($("#pinIn").value); });
 loginDlg.addEventListener("cancel", () => sessionStorage.setItem(WKEY, "1"));
-$("#whoBtn").onclick = () => {
-  if (session && !confirm(`You're playing ${session.name}. Switch character?`)) return;
-  if (session) { saveSession(null); }
-  openLogin();
-};
+$("#whoBtn").onclick = () => { if (session) openSwitcher(); else openLogin(); };
 
 /* Ask for a login once the character list arrives, unless they chose to just watch. */
 let accountTry = null;
@@ -150,6 +192,8 @@ async function maybeAskLogin() {
     accountTry = (async () => {
       try {
         const r = await call(`playerlogin/${room}`, { method: "POST", body: {}, acct: account.token });
+        for (const ch of r.chars || []) keepSession({ pid: ch.pid, name: ch.name, token: null, viaAccount: true });
+        accountSynced = true;
         saveSession({ pid: r.pid, name: r.name, token: null, viaAccount: true });
         return true;
       } catch { setTimeout(() => { accountTry = null; }, 10000); return false; }   // try again in a bit: the DM may approve while you wait
@@ -798,6 +842,17 @@ function syncMyGear() {
   if (syncGearFromItems(probe, items)) store.mutate((d) => syncGearFromItems(charOf(d), items), { key: "gear-sync", delay: 300 });
 }
 
+/* ---------- in combat, play whichever of your characters is up ---------- */
+let lastTurnSeen;
+function followTurn() {
+  const turn = st?.init?.on ? st.init.turnId : null;
+  if (turn === lastTurnSeen) return;
+  lastTurnSeen = turn;
+  if (!turn || turn === me) return;
+  const s = sessions.find((x) => x.pid === turn);
+  if (s) { saveSession(s); mapMsg(`It's ${s.name}'s turn: you're playing ${s.name} now.`); }
+}
+
 /* ---------- moving away without provoking, and taking an opportunity attack ---------- */
 let disengaging = false;
 let engagedNow = new Set();   // tokens in melee with an enemy (they glow); re-applied as the map adds token elements
@@ -881,6 +936,18 @@ function useAction(kind, item, extra = {}) {
     tokens, grid: { on: st.grid?.on, size: st.grid?.size, mapW: st.mapW, mapH: st.mapH }, dm: false,
     send: (body) => call(`act/${room}`, { method: "POST", body: { actor: me, ...body }, ...auth() }),
     onResult: () => { store?.load?.(); poll(); },
+    riders: (() => {
+      if (kind !== "attack" || !store?.loaded) return null;
+      const ch = charOf(store.view), g = (ch.gear || []).find((x) => x.id === item.id);
+      return { available: ridersFor(ch, g ? weaponOf(g) : null), on: item.riders || [], smite: item.smite || 0 };
+    })(),
+    place: (area, done) => {
+      const meTok = st.ents.find((e) => e.id === me);
+      if (!meTok) { done(null); return; }
+      const panel = $("#sheet"), covering = !splitRoot.classList.contains("sbs") && !panel.hidden;   // the open panel steps aside so the map shows
+      if (covering) panel.style.visibility = "hidden";
+      placeArea({ mv, root: $("#map"), area, actor: meTok, ents: st.ents, grid: { size: st.grid?.size, mapW: st.mapW, mapH: st.mapH }, onDone: (ids) => { panel.style.visibility = ""; done(ids); } });
+    },
     ...extra,
   });
 }
@@ -907,6 +974,7 @@ async function poll() {
         addPing({ id: p.id, x: p.x, y: p.y, label: p.pid && p.pid === me ? (session?.name || p.who) : p.who, color: pingColor(p.pid || p.who) }, PING_TTL - (r.now - p.t));
       }
       render();
+      followTurn();
       syncPano();
       syncMyGear();
       syncOA();

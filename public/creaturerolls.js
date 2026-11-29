@@ -18,7 +18,7 @@ export const d20Btn = (html, mod, label, extra = "", cls = "") => rbtn(html, `da
 const rollableDice = (d) => /^\s*\d*d\d+/i.test(String(d || "")) || /^\s*\d+\s*$/.test(String(d || ""));
 export const canRollDamage = (parts) => (parts || []).some((p) => rollableDice(p.dice));
 export const dmgBtn = (html, parts, label, aid = "", cls = "", extra = "") => rbtn(html, `data-roll="dmg" data-dmg="${esc(JSON.stringify(parts.filter((p) => rollableDice(p.dice)).map((p) => ({ dice: String(p.dice).replace(/\s+/g, "").replace(/−/g, "-"), type: p.type || "" }))))}" data-label="${esc(label)}" ${aid ? `data-aid="${esc(aid)}"` : ""} ${extra}`, cls);
-export const critBtn = (parts, label, aid) => dmgBtn("crit", parts, label, aid, "sm crit", 'data-crit="1" title="Roll it as a critical hit: the dice are doubled"');
+export const critBtn = (parts, label, aid) => dmgBtn("crit", parts, label, aid, "sm crit", 'data-crit="1" title="Roll it as a critical hit: the damage rolled is doubled"');
 
 /* Saving throw bonuses a stat block lists ("Dex +4, Wis +2"), by ability. */
 export function parseSaves(text) {
@@ -102,9 +102,8 @@ function rollDamage(parts, crit) {
     let part;
     if (/^\s*\d+\s*$/.test(p.dice)) part = { total: parseInt(p.dice, 10), text: String(parseInt(p.dice, 10)) };   // a flat number
     else {
-      const expr = String(p.dice).replace(/(\d*)d(\d+)/gi, (_, n, sides) => `${crit ? 2 * (parseInt(n) || 1) : parseInt(n) || 1}d${sides}`);   // a crit doubles the dice, not the bonus
-      const res = rollExpr(expr);
-      part = { total: res.total, text: describe(res) };
+      const res = rollExpr(String(p.dice));
+      part = crit ? { total: res.total * 2, text: `(${describe(res)}) × 2 critical` } : { total: res.total, text: describe(res) };   // a critical hit: roll it, then double it
     }
     total += part.total;
     bits.push(`${p.type && parts.length > 1 || p.type === "healing" ? p.type + ": " : ""}${part.text}`);

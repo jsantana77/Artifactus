@@ -42,14 +42,14 @@ export function rollDice(expr, rng, { crit = false } = {}) {
   let total = p.flat;
   const bits = [];
   for (const d of p.dice) {
-    const n = crit ? d.n * 2 : d.n;
+    const n = d.n;   // (a critical hit doubles the total below, not the dice)
     const rolls = Array.from({ length: n }, () => rng(d.sides));
     const sum = rolls.reduce((a, b) => a + b, 0);
     total += d.sign * sum;
     bits.push(`${d.sign < 0 ? "-" : ""}${n}d${d.sides} [${rolls.join(", ")}]`);
   }
   const detail = bits.join(" + ").replace(/\+ -/g, "- ") + (p.flat ? (p.flat > 0 ? ` + ${p.flat}` : ` - ${Math.abs(p.flat)}`) : "");
-  return { total, detail };
+  return crit ? { total: total * 2, detail: `(${detail}) × 2 critical` } : { total, detail };   // this table's rule: roll it, then double it
 }
 
 /* Add dice of the same size to a formula: addDice("8d6", "1d6", 2) is "10d6". */
@@ -262,6 +262,12 @@ function resolveActionCore({ actor, action, targets, rng, mode = "normal", slot 
       const shot = { target: t.id, roll, outcome, damage: null };
       if (outcome === "hit" || outcome === "crit" || outcome === "unknown" || !hasRoll) {
         const parts = (a.damage || []).filter((d) => parseDiceExpr(d.dice)).map((d) => ({ type: d.type, ...rollDice(d.dice, rng, { crit: outcome === "crit" }) }));
+        if (outcome === "hit" || outcome === "crit") for (const x of a.onHit || []) {   // Sneak Attack, Divine Smite...: only on a hit
+          if (!parseDiceExpr(x.dice)) continue;
+          const r = rollDice(x.dice, rng, { crit: outcome === "crit" });
+          parts.push({ type: x.type, ...r, detail: `${x.label}: ${r.detail}` });
+          if (x.vs && t.kind && x.vs.kinds.some((k) => String(t.kind).toLowerCase().includes(k))) { const v = rollDice(x.vs.dice, rng, { crit: outcome === "crit" }); parts.push({ type: x.type, ...v, detail: `${x.vs.label}: ${v.detail}` }); }
+        }
         if (parts.length) shot.damage = { total: parts.reduce((s, p) => s + p.total, 0), detail: parts.map((p) => `${p.type ? p.type + ": " : ""}${p.detail}`).join(" · "), parts };
       }
       out.shots.push(shot);

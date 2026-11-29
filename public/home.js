@@ -71,7 +71,7 @@ function renderChars() {
 /* ----- campaigns I play ----- */
 function renderPlay() {
   $("#playList").innerHTML = data.playing.length ? data.playing.map((p) => `
-    <li class="campcard" data-code="${p.code}">
+    <li class="campcard" data-code="${p.code}" data-char="${esc(p.charId || "")}">
       <div class="camptop"><h3>${esc(p.campaign)}</h3><code title="Campaign code">${esc(p.code)}</code></div>
       <p style="margin:0">As <b>${esc(p.charName)}</b> <span class="pill st-${p.status}">${esc(STATUS[p.status] || p.status)}</span></p>
       ${p.status === "pending" ? '<p class="hint" style="margin:0">Your DM will see this the next time they have the table open.</p>' : ""}
@@ -235,10 +235,10 @@ $("#playList").addEventListener("click", (e) => {
   const b = e.target.closest('[data-act="leave"]');
   const card = e.target.closest("[data-code]");
   if (!b || !card) return;
-  const p = data.playing.find((x) => x.code === card.dataset.code);
+  const p = data.playing.find((x) => x.code === card.dataset.code && (!card.dataset.char || x.charId === card.dataset.char));
   if (!p) return;
   const leave = async () => {
-    try { await api(`account/playing/${p.code}`, { method: "DELETE" }); dlg.close(); await load(); }
+    try { await api(`account/playing/${p.code}${p.charId ? `?char=${encodeURIComponent(p.charId)}` : ""}`, { method: "DELETE" }); dlg.close(); await load(); }
     catch (err) { dlg.close(); toast(err.message); }
   };
   if (p.status !== "active") { leave(); return; }

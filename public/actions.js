@@ -1,3 +1,5 @@
+import { smiteDice } from "./riders.js";
+import { areaFrom, areaLabel } from "./aoe.js";
 import { esc } from "./common.js";
 import { classifySpell, scaleSpell, ABIL_NAMES } from "./actionrules.js";
 
@@ -96,13 +98,18 @@ export function openActionDialog(o) {
     dlg.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.mode === mode));
   };
 
+  const area = o.area || (o.spell?.entry?.desc ? areaFrom(o.spell.entry.desc) : null);   // a fireball's sphere, a dragon's cone...
   dlg.innerHTML = `<form method="dialog" class="actform">
     <h2>${esc(o.label)}</h2>
     <p class="hint" data-desc style="margin:.1rem 0 .6rem"></p>
     ${leveled ? `<label class="cf"><span>Spell slot</span><select data-slot>${slotChoices.map((l) => `<option value="${l}">${ord(l)} level (${o.slots[l].max - o.slots[l].used} left)${l > o.spell.level ? ", a stronger cast" : ""}</option>`).join("") || "<option>none left</option>"}</select></label>` : ""}
     ${attackish ? `<div class="seg mini" role="group" aria-label="Roll with" style="margin:.2rem 0 .5rem">${[["dis", "Disadv."], ["normal", "Normal"], ["adv", "Adv."]].map(([k, l]) => `<button type="button" data-mode="${k}" aria-pressed="${k === "normal"}">${l}</button>`).join("")}</div>` : ""}
-    <div class="acttargets" data-targets><p class="hint" style="margin:.2rem 0">Choose who it is aimed at. You can pick more than one.</p>${targetRows || '<p class="empty">There is nothing on the map to aim at.</p>'}</div>
+    <div class="acttargets" data-targets>${area && o.place ? `<p class="aoeplace"><button type="button" class="btn small primary" data-place>Place the ${esc(areaLabel(area))} on the map</button> <span class="hint">Everyone inside is ticked.</span></p>` : ""}<p class="hint" style="margin:.2rem 0">Choose who it is aimed at. You can pick more than one.</p>${targetRows || '<p class="empty">There is nothing on the map to aim at.</p>'}</div>
     ${o.dm && o.share ? `<label class="check" style="margin-top:.5rem"><input type="checkbox" data-share ${o.share.get() ? "checked" : ""}> Players see these rolls</label>` : ""}
+    ${o.kind === "attack" && o.riders?.available?.length ? `<fieldset class="actriders"><legend>If it hits, also add</legend>${o.riders.available.map((r) => (r.slot
+      ? `<label class="cf"><span>Divine Smite</span><select data-rsmite><option value="0">No smite</option>${[1, 2, 3, 4, 5].filter((l) => o.slots?.[l] && o.slots[l].max - o.slots[l].used > 0).map((l) => `<option value="${l}" ${o.riders.smite === l ? "selected" : ""}>Level ${l} slot: ${smiteDice(l)} radiant (+1d8 vs undead and fiends)</option>`).join("")}</select></label>`
+      : `<label class="check"><input type="checkbox" data-rid="${esc(r.id)}" ${(o.riders.on || []).includes(r.id) ? "checked" : ""}> ${esc(r.label)}</label>`)).join("")}
+      <p class="hint">Added to the damage only on a hit (doubled with it on a critical hit); a smite's slot or a superiority die is only spent on a hit.</p></fieldset>` : ""}
     <p class="msg bad" data-warn role="alert"></p>
     <div class="dlg-actions"><button type="button" class="btn" data-cancel>Cancel</button><button type="button" class="btn primary" data-go>${o.kind === "attack" ? "Attack" : "Cast"}</button></div>
   </form>`;
@@ -110,6 +117,13 @@ export function openActionDialog(o) {
 
   const chosen = () => [...dlg.querySelectorAll("[data-targets] input:checked")].map((i) => i.value);
   dlg.querySelector("[data-cancel]").onclick = () => dlg.close();
+  dlg.querySelector("[data-place]")?.addEventListener("click", () => {   // step aside while the area is placed on the map, then come back with the targets ticked
+    dlg.close();
+    o.place(area, (ids) => {
+      if (ids) dlg.querySelectorAll("[data-targets] input[type=checkbox]").forEach((i) => { i.checked = ids.includes(i.value); });
+      dlg.showModal();
+    });
+  });
   dlg.querySelectorAll("[data-mode]").forEach((b) => { b.onclick = () => { mode = b.dataset.mode; draw(); }; });
   dlg.querySelector("[data-slot]")?.addEventListener("change", (e) => { slot = Number(e.target.value); draw(); });
   dlg.querySelector("[data-share]")?.addEventListener("change", (e) => o.share.set(e.target.checked));
@@ -121,7 +135,8 @@ export function openActionDialog(o) {
     go.disabled = true;
     dlg.querySelector("[data-warn]").textContent = "";
     try {
-      const out = await o.send({ kind: o.kind, ref: o.ref, targets, mode: attackish ? mode : "normal", slot: leveled ? slot : undefined, visible: o.dm ? !!o.share?.get() : undefined });
+      const riders = [...dlg.querySelectorAll("[data-rid]:checked")].map((i) => i.dataset.rid), smite = Number(dlg.querySelector("[data-rsmite]")?.value) || 0;
+      const out = await o.send({ kind: o.kind, ref: o.ref, targets, mode: attackish ? mode : "normal", slot: leveled ? slot : undefined, visible: o.dm ? !!o.share?.get() : undefined, ...(riders.length || smite ? { riders, smite } : {}) });
       const res = out.result;
       dlg.innerHTML = `<div class="actform"><h2>${esc(res.name)}</h2>${resultHTML(res, { dm: o.dm })}
         <div class="dlg-actions">${o.dm && o.apply && res.targets.some((x) => x.dealt || x.healed) ? '<button type="button" class="btn" data-apply>Apply to hit points</button>' : ""}<button type="button" class="btn primary" data-done>Done</button></div></div>`;

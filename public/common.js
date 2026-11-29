@@ -799,6 +799,21 @@ export class MapView {
     this.renderOverlays(false);
   }
 
+  /* An area of effect to show: { shape, size (ft), width, self, fromCaster, x, y, angle, origin: { x, y, size } } (null clears it). */
+  setArea(a) { this.area = a || null; this.renderOverlays(true); }
+  areaSVG(a, w, h) {
+    const o = a.origin || { x: a.x, y: a.y, size: 1 }, g = this.cellSizeAt(o.x, o.y), ft = g / 5;
+    const st = `fill="rgba(255,140,40,.22)" stroke="rgba(255,170,70,.95)" stroke-width="${g * 0.06}"`;
+    const P = (pts) => `<polygon class="aoearea" points="${pts.map(([x, y]) => `${x},${y}`).join(" ")}" ${st}/>`;
+    if (a.shape === "sphere") { const c = a.self ? o : a; return `<circle class="aoearea" cx="${c.x * w}" cy="${c.y * h}" r="${a.size * ft}" ${st}/>`; }
+    if (a.shape === "cube" && !a.fromCaster) { const s = a.size * ft; return `<rect class="aoearea" x="${a.x * w - s / 2}" y="${a.y * h - s / 2}" width="${s}" height="${s}" ${st}/>`; }
+    const dx = Math.cos(a.angle || 0), dy = Math.sin(a.angle || 0), px = -dy, py = dx, r0 = ((o.size || 1) * g) / 2;
+    const sx = o.x * w + dx * r0, sy = o.y * h + dy * r0, L = a.size * ft;
+    const half = a.shape === "cone" ? L / 2 : a.shape === "line" ? ((a.width || 5) * ft) / 2 : L / 2;
+    if (a.shape === "cone") return P([[sx, sy], [sx + dx * L + px * half, sy + dy * L + py * half], [sx + dx * L - px * half, sy + dy * L - py * half]]);
+    return P([[sx + px * half, sy + py * half], [sx + dx * L + px * half, sy + dy * L + py * half], [sx + dx * L - px * half, sy + dy * L - py * half], [sx - px * half, sy - py * half]]);
+  }
+
   renderOverlays(force) {
     const { w, h } = this.dim;
     const svg = this.overEl;
@@ -830,6 +845,7 @@ export class MapView {
         `<text x="${x}" y="${y - g * 0.55}" font-size="${fs}" text-anchor="middle">${esc(p.label || "")}</text></g>`;
     }
     if (this.route) out += this.routeSVG(this.route.cells, this.route.color, w, h, { draft: true });
+    if (this.area) out += this.areaSVG(this.area, w, h);   // an area of effect being placed
     svg.innerHTML = out;
   }
 

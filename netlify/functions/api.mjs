@@ -58,7 +58,8 @@
 // A DM proves who they are with either the table PIN or "acct:<token>" in the x-pin header; the token only
 // works for tables the account owns. Player requests for a locked character carry the header x-player.
 import { raceById } from "../../public/races.js";
-import { cleanGearList, gearAttack } from "../../public/gear.js";
+import { cleanGearList, gearAttack, weaponOf } from "../../public/gear.js";
+import { ridersFor, smiteDice } from "../../public/riders.js";
 import { subclassEffects } from "../../public/subeffects.js";
 import { cleanFeats, featTotals } from "../../public/feats.js";
 import { classEffects, cleanCls } from "../../public/classfeatures.js";
@@ -717,9 +718,9 @@ export default async (req) => {
         if (!c) return fail(404, "Pick one of your characters.");
         const tmeta = code && (await store.get(`meta/${code}`, { type: "json" }));
         if (!tmeta) return fail(404, "No campaign with that code.");
-        const existing = a.playing.find((p) => p.code === code);
-        if (existing && existing.status !== "denied") return fail(409, existing.status === "pending" ? "You've already asked to join that campaign. Wait for the DM." : "You're already playing in that campaign.");
-        a.playing = a.playing.filter((p) => p.code !== code);
+        const existing = a.playing.find((p) => p.code === code && p.charId === c.id);   // (another of your characters can join the same campaign)
+        if (existing && existing.status !== "denied") return fail(409, existing.status === "pending" ? "You've already asked to join that campaign with this character. Wait for the DM." : "That character is already in that campaign.");
+        a.playing = a.playing.filter((p) => !(p.code === code && p.charId === c.id));
         const reqId = `${a.id}.${c.id}`;
         await store.setJSON(`joinreq/${code}/${reqId}`, { reqId, acct: a.id, acctName: a.name, charId: c.id, charName: c.name, summary: summaryOf(await store.get(charKey(c.id), { type: "json" })), t: Date.now() });
         a.playing.push({ code, charId: c.id, status: "pending", t: Date.now() });
@@ -728,11 +729,14 @@ export default async (req) => {
       }
       if (sub === "playing" && req.method === "DELETE") {
         const code = String(rawId || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-        const p = a.playing.find((x) => x.code === code);
-        if (!p) return fail(404, "You're not in that campaign.");
-        if (p.status === "pending") await store.delete(`joinreq/${code}/${a.id}.${p.charId}`);
-        if (p.status === "active" && p.pid) await store.setJSON(`own/${code}/${cleanId(p.pid)}`, { orphan: true });
-        a.playing = a.playing.filter((x) => x.code !== code);
+        const charQ = cleanId(new URL(req.url).searchParams.get("char") || "");   // leave with one character (or, without it, with all of them)
+        const leaving = a.playing.filter((x) => x.code === code && (!charQ || x.charId === charQ));
+        if (!leaving.length) return fail(404, "You're not in that campaign.");
+        for (const p of leaving) {
+          if (p.status === "pending") await store.delete(`joinreq/${code}/${a.id}.${p.charId}`);
+          if (p.status === "active" && p.pid) await store.setJSON(`own/${code}/${cleanId(p.pid)}`, { orphan: true });
+        }
+        a.playing = a.playing.filter((x) => !leaving.includes(x));
         await store.setJSON(acctKey(a.id), a);
         return reply({ ok: true });
       }
@@ -1012,7 +1016,7 @@ export default async (req) => {
       const mode = b.mode === "adv" || b.mode === "dis" ? b.mode : "normal";
       const bestiary = readBestiary(await store.get(`bestiary/${room}`, { type: "json" }));
       const creatureOf = (e) => (e.cid ? bestiary.creatures.find((c) => c.id === e.cid) : null);
-      let action, casterLevel = 1, slotUsed = null, sheetBox = null;
+      let action, casterLevel = 1, slotUsed = null, sheetBox = null, smiteLv = 0, riderBox = null;
       const spellFor = async (name, level) => { const entry = await spellEntry(store, room, req, name); return { entry, profile: classifySpell(entry || { name, level, desc: "" }) }; };
 
       if (actorEnt.type === "pc") {
@@ -1032,6 +1036,12 @@ export default async (req) => {
             action = { type: "attack", name: a.name || "Attack", bonus, damage: parseDamageText(a.damage) };
           }
           action.critMin = subclassEffects(sheet.char).critMin;
+          // Riders the player switched on: only those this character and weapon allow; a smite needs a slot left
+          const avail = ridersFor(sheet.char, g ? weaponOf(g) : null), want = Array.isArray(b.riders) ? b.riders.map(String) : [];
+          action.onHit = avail.filter((r) => !r.slot && want.includes(r.id)).map((r) => ({ dice: r.dice, type: r.type, label: r.label.replace(/\s*\(.*$/, ""), spend: r.spend }));
+          const sm = Math.round(Number(b.smite)) || 0, sl = sheet.slots?.[sm];
+          if (sm >= 1 && sm <= 9 && avail.some((r) => r.slot) && sl && sl.max - sl.used > 0) { smiteLv = sm; action.onHit.push({ dice: smiteDice(sm), type: "radiant", label: "Divine Smite", vs: { kinds: ["undead", "fiend"], dice: "1d8", label: "Smite against undead or a fiend" } }); }
+          riderBox = { key, raw, sheet };
         } else if (b.kind === "spell") {
           const sp = sheet.spells.find((x) => x.id === cleanId(b.ref)) || sheet.spells.find((x) => x.name.toLowerCase() === String(b.ref || "").toLowerCase());
           if (!sp) return fail(400, "That spell isn't on the character sheet.");
@@ -1081,7 +1091,7 @@ export default async (req) => {
             Object.assign(defense, parseDefenses(cr.resist));   // (the stat block's resistances and immunities)
           }
         }
-        return { id: e.id, name: e.name, ac, save, ...defense };
+        return { id: e.id, name: e.name, ac, save, ...defense, kind: e.type === "pc" ? "" : creatureOf(e)?.kind || "" };
       };
       const targets = [];
       for (const e of tEnts) targets.push(await infoOf(e));
@@ -1093,6 +1103,15 @@ export default async (req) => {
         const out = { ...cleanSheet(sh), rev: (sheetBox.sheet.rev || 0) + 1 };
         await store.setJSON(sheetBox.key, sheetBox.raw?.name ? { ...out, name: sheetBox.raw.name } : out);
         res.slotLeft = sh.slots[slotUsed].max - sh.slots[slotUsed].used;
+      }
+      const landed = res.shots.some((s) => s.outcome === "hit" || s.outcome === "crit");
+      if (riderBox && landed && (smiteLv || (action.onHit || []).some((x) => x.spend === "sup"))) {   // a smite's slot, a superiority die: spent only on a hit
+        const sh = riderBox.sheet;
+        if (smiteLv && sh.slots?.[smiteLv]) sh.slots[smiteLv].used += 1;
+        if ((action.onHit || []).some((x) => x.spend === "sup")) { sh.char.cls ||= { used: {}, raging: false }; sh.char.cls.used ||= {}; sh.char.cls.used.sup = (Number(sh.char.cls.used.sup) || 0) + 1; }
+        const out = { ...cleanSheet(sh), rev: (sh.rev || 0) + 1 };
+        await store.setJSON(riderBox.key, riderBox.raw?.name ? { ...out, name: riderBox.raw.name } : out);
+        if (smiteLv) res.notes.push(`Divine Smite used a level ${smiteLv} spell slot.`);
       }
       const rec = { id: Math.random().toString(36).slice(2, 9), t: Date.now(), by: actorEnt.type === "pc" ? "player" : "dm", res, applied: {} };
       if (state.autoApply) await applyRecord(store, room, rec);
@@ -1195,11 +1214,11 @@ export default async (req) => {
       // Signed in with an account: log in as the character this account plays here.
       if (req.headers.get("x-acct") && !pid) {
         const acc = await acctFromToken(store, req.headers.get("x-acct"));
-        const play = acc && (acc.playing || []).find((p) => p.code === room && p.status === "active" && p.pid);
+        const plays = acc ? (acc.playing || []).filter((p) => p.code === room && p.status === "active" && p.pid) : [];
         const state = await store.get(`state/${room}`, { type: "json" });
-        const e = play && state?.ents?.find((x) => x.id === play.pid && x.type === "pc");
-        if (!e) return fail(404, "None of your characters is in this campaign yet.");
-        return reply({ pid: e.id, name: e.name, token: null, viaAccount: true });
+        const chars = plays.map((p) => state?.ents?.find((x) => x.id === p.pid && x.type === "pc")).filter(Boolean).map((e) => ({ pid: e.id, name: e.name }));
+        if (!chars.length) return fail(404, "None of your characters is in this campaign yet.");
+        return reply({ pid: chars[0].pid, name: chars[0].name, token: null, viaAccount: true, chars });   // (every character this account plays here)
       }
       const id = cleanId(pid);
       const state = await store.get(`state/${room}`, { type: "json" });

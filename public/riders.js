@@ -1,0 +1,27 @@
+/* Damage a character can add to a weapon hit, by class and subclass: Sneak Attack, Divine Smite and the like. Each is chosen on or
+   off for an attack, and only a hit gets it. Nothing here touches a page: the server uses it to check what an attack may add. */
+import { classNamed, subclassNamed } from "./subclasses.js";
+
+export const smiteDice = (slot) => `${Math.min(5, 1 + slot)}d8`;   // 2d8 for a 1st-level slot, +1d8 a level, up to 5d8
+
+/* w is the weapon (weaponOf from gear.js), or null for an attack typed on the sheet (then everything is offered). */
+export function ridersFor(c, w) {
+  const cls = classNamed(c?.info?.class), sub = cls ? subclassNamed(cls, c?.info?.subclass) : "";
+  const lv = Math.max(1, Math.min(20, Number(c?.info?.level) || 1)), prof = 2 + Math.floor((lv - 1) / 4);
+  const melee = !w || w.type === "melee", finesseOrRanged = !w || w.type === "ranged" || (w.props || []).includes("finesse");
+  const wt = w?.dtype || "slashing", out = [];
+  const add = (id, label, dice, type, more = {}) => out.push({ id, label, dice, type, ...more });
+  if (cls === "Rogue" && finesseOrRanged) add("sneak", `Sneak Attack (${Math.ceil(lv / 2)}d6)`, `${Math.ceil(lv / 2)}d6`, wt);
+  if (cls === "Paladin" && lv >= 2 && melee) add("smite", "Divine Smite", "", "radiant", { slot: true });
+  const strike = { Life: "radiant", War: wt, Tempest: "thunder", Nature: "fire", Trickery: "poison", Forge: "fire", Order: "psychic", Twilight: "radiant", Death: "necrotic" }[sub];
+  if (cls === "Cleric" && lv >= 8 && strike) add("dstrike", `Divine Strike (${lv >= 14 ? 2 : 1}d8 ${strike})`, `${lv >= 14 ? 2 : 1}d8`, strike);
+  if (cls === "Barbarian" && sub === "Zealot" && lv >= 3 && melee) add("fury", `Divine Fury (1d6 + ${Math.floor(lv / 2)} radiant)`, `1d6+${Math.floor(lv / 2)}`, "radiant");
+  if (cls === "Warlock" && sub === "Hexblade") add("hexcurse", `Hexblade's Curse (+${prof} against the cursed target)`, `1d1+${prof - 1}`, wt);
+  if (cls === "Ranger" && sub === "Gloom Stalker" && lv >= 3) add("ambush", "Dread Ambusher (1d8, first turn)", "1d8", wt);
+  if (cls === "Ranger" && sub === "Horizon Walker" && lv >= 3) add("planar", `Planar Warrior (${lv >= 11 ? 2 : 1}d8 force)`, `${lv >= 11 ? 2 : 1}d8`, "force");
+  if (cls === "Ranger" && sub === "Monster Slayer" && lv >= 3) add("prey", "Slayer's Prey (1d6)", "1d6", wt);
+  if (cls === "Ranger" && sub === "Fey Wanderer" && lv >= 3) add("dreadful", `Dreadful Strikes (${lv >= 11 ? "1d6" : "1d4"} psychic)`, lv >= 11 ? "1d6" : "1d4", "psychic");
+  if (cls === "Ranger" && sub === "Swarmkeeper" && lv >= 3) add("swarm", "Gathered Swarm (1d6 piercing)", "1d6", "piercing");
+  if (cls === "Fighter" && sub === "Battle Master" && lv >= 3) { const d = lv >= 18 ? "d12" : lv >= 10 ? "d10" : "d8"; add("sup", `Superiority die (1${d}), spends a die`, `1${d}`, wt, { spend: "sup" }); }
+  return out;
+}

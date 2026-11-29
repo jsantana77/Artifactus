@@ -3,7 +3,8 @@ import { FEATS, FEAT_GROUPS, featById, featApplied, featTotals, effSaves, addFea
 import { initiativeOf, passiveOf } from "./subeffects.js";
 import { subclassEffects, subclassEffectText } from "./subeffects.js";
 import { subclassFeatures } from "./subfeatures.js";
-import { gearAttack, gearEffects, gearSummary, MASTERY } from "./gear.js";
+import { gearAttack, gearEffects, gearSummary, MASTERY, weaponOf } from "./gear.js";
+import { ridersFor, smiteDice } from "./riders.js";
 import { openGearBuilder } from "./gearui.js";
 import { RACES, RACE_GROUPS, ABK, ABIL_NAMES, SKILL_NAMES, raceView, effAbilities, effSkills, raceSkills, grantedSkills, asiText, applyRace, setPick } from "./races.js";
 import { CLASS_LIST, SUBCLASSES, classNamed, subclassNamed } from "./subclasses.js";
@@ -344,6 +345,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
         <select data-gabil aria-label="Attack ability"><option value="">Ability: automatic (${a.abil.toUpperCase()})</option>${ABK.map((k) => `<option value="${k}" ${g.abil === k ? "selected" : ""}>${ABIL_NAMES[k]}</option>`).join("")}</select>` : "";
       return `<div class="gearrow" data-gid="${g.id}">${head}
         <div class="gnums"><b>${esc(a.bonusText)}</b> to hit · <b>${esc(a.shown)}</b>${a.vers ? ` <small>(${esc(a.vers)})</small>` : ""}${a.mastery ? ` <small title="${esc(MASTERY[a.mastery][1])}">· ${MASTERY[a.mastery][0]}</small>` : ""}${own ? `<div class="gown">${own}</div>` : ""}
+          ${riderBox(c, g)}
           ${a.power ? `<div class="gown"><button type="button" class="btn small" data-act="gpower" aria-pressed="${a.power.on}" title="${esc(a.power.feat)}: take −5 to hit for +10 damage">${esc(a.power.feat)} −5/+10: ${a.power.on ? "on" : "off"}</button></div>` : ""}</div>
         <div class="atkbtns"><button class="rollbtn" type="button" data-act="gatk">Attack</button><button class="rollbtn" type="button" data-act="gdmg">Damage</button>
           ${onUse ? '<button class="rollbtn use" type="button" data-act="guse" title="Choose who to attack, and the dice roll themselves">On a target…</button>' : ""}
@@ -516,6 +518,18 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     Promise.resolve(hp.set((h.hp ?? h.maxHp) + n, h.maxHp + n)).then((m) => { hpMsg = `Added ${n} to your maximum hit points.${m ? " " + m : ""}`; refresh(); });
   }
 
+  /* ----- damage a hit can carry (Sneak Attack, Divine Smite...): switched on or off per weapon; not saved ----- */
+  const riderSel = new Map();   // weapon id -> { on: Set of rider ids, smite: slot level or 0 }
+  const riderBox = (c, g) => {
+    const list = ridersFor(c, weaponOf(g));
+    if (!list.length) return "";
+    const sel = riderSel.get(g.id) || { on: new Set(), smite: 0 };
+    const slotsLeft = (l) => { const s = store.view.slots?.[l]; return s ? s.max - s.used : 0; };
+    return `<div class="gown riders"><small>Add if it hits:</small>${list.map((r) => (r.slot
+      ? `<select data-smite aria-label="Divine Smite"><option value="0">No smite</option>${[1, 2, 3, 4, 5].filter((l) => slotsLeft(l) > 0 || sel.smite === l).map((l) => `<option value="${l}" ${sel.smite === l ? "selected" : ""}>Smite, level ${l} slot (${smiteDice(l)})</option>`).join("")}</select>`
+      : `<label class="check"><input type="checkbox" data-rider="${r.id}" ${sel.on.has(r.id) ? "checked" : ""}> ${esc(r.label)}</label>`)).join("")}</div>`;
+  };
+
   /* ----- weapons from the gear list ----- */
   const critMin = () => subclassEffects(charOf(store.view)).critMin;   // 20, or 19 or 18 for a Champion
   const gearAtkFor = (gid) => { const c = charOf(store.view), g = (c.gear || []).find((x) => x.id === gid && x.kind === "weapon"); return g ? gearAttack(c, g) : null; };
@@ -530,7 +544,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     }
     const a = gearAtkFor(gid);
     if (!a) return;
-    if (act === "guse") { onUse?.({ id: a.id, name: a.name, bonus: a.bonusText, damage: a.damage }); return; }
+    if (act === "guse") { const sel = riderSel.get(gid); onUse?.({ id: a.id, name: a.name, bonus: a.bonusText, damage: a.damage, riders: sel ? [...sel.on] : [], smite: sel?.smite || 0 }); return; }
     if (act === "gatk") {
       const r = d20(a.bonus, how);
       how = "normal";
@@ -539,16 +553,25 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
       return;
     }
     const crit = lastAtk && lastAtk.id === gid && lastAtk.nat >= critMin();   // a critical hit on the last attack doubles every die
+    // what was switched on for this weapon: Sneak Attack, a smite (spending its slot), a superiority die...
+    const c0 = charOf(store.view), g0 = (c0.gear || []).find((x) => x.id === gid), sel = riderSel.get(gid) || { on: new Set(), smite: 0 };
+    const extra = ridersFor(c0, weaponOf(g0)).filter((r) => !r.slot && sel.on.has(r.id)).map((r) => ({ dice: r.dice, type: r.type, label: r.label, spend: r.spend }));
+    const sl = sel.smite ? store.view.slots?.[sel.smite] : null;
+    if (sel.smite && ridersFor(c0, weaponOf(g0)).some((r) => r.slot)) {
+      if (sl && sl.max - sl.used > 0) extra.push({ dice: smiteDice(sel.smite), type: "radiant", label: `Divine Smite (level ${sel.smite} slot)`, smite: sel.smite });
+      else tell(`No level ${sel.smite} spell slots left for a smite.`);
+    }
     let total = 0;
     const bits = [];
     try {
-      for (const p of a.parts) {
-        const expr = p.dice.replace(/(\d*)d(\d+)/gi, (_, n, sides) => `${crit ? 2 * (parseInt(n) || 1) : parseInt(n) || 1}d${sides}`);
-        const res = rollExpr(expr);
-        total += res.total;
-        bits.push(`${describe(res)} ${p.type}`);
+      for (const p of [...a.parts, ...extra]) {
+        const res = rollExpr(p.dice);
+        total += crit ? res.total * 2 : res.total;   // a critical hit: roll it, then double it
+        bits.push(`${p.label ? p.label + ": " : ""}${crit ? `(${describe(res)}) × 2` : describe(res)} ${p.type}`);
       }
     } catch (err) { tell(err.message); return; }
+    const smiting = extra.find((x) => x.smite), supping = extra.some((x) => x.spend === "sup");
+    if (smiting || supping) store.mutate((d) => { if (smiting && d.slots?.[smiting.smite]) d.slots[smiting.smite].used += 1; if (supping) spend(charOf(d), "sup", 1); }, { key: "c:riders", delay: 150 });
     lastAtk = null;
     announce({ label: `${a.name} damage${crit ? " (critical)" : ""}`, total, detail: bits.join(" + "), nat: null, kind: "damage" });
   }
@@ -570,10 +593,10 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     if (!a) return;
     const m = String(a.damage).match(/\d*d\d+(?:\s*[+-]\s*(?:\d*d\d+|\d+))*/i);
     if (!m) { tell(`Add damage like 1d8+3 to ${a.name || "this attack"} first.`); return; }
-    const crit = lastAtk && lastAtk.id === id && lastAtk.nat >= critMin();   // a critical hit on the last attack doubles the dice
-    const expr = m[0].replace(/\s+/g, "").replace(/(\d*)d(\d+)/gi, (_, n, sides) => `${crit ? 2 * (parseInt(n) || 1) : parseInt(n) || 1}d${sides}`);
+    const crit = lastAtk && lastAtk.id === id && lastAtk.nat >= critMin();   // a critical hit on the last attack: roll it, then double it
     let res;
-    try { res = rollExpr(expr); } catch (err) { tell(err.message); return; }
+    try { res = rollExpr(m[0].replace(/\s+/g, "")); } catch (err) { tell(err.message); return; }
+    if (crit) res = { ...res, total: res.total * 2, critical: true };
     lastAtk = null;
     announce({ label: `${a.name || "Attack"} damage${crit ? " (critical)" : ""}`, total: res.total, detail: describe(res), nat: null, kind: "damage" });
   }
@@ -618,6 +641,12 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
       const [fi, key, i] = el.dataset.fc.split(":");
       store.mutate((d) => setFeatPick(charOf(d), fi, key, Number(i), el.value), { key: "c:fc:" + el.dataset.fc, delay: 150 });
       render(true);
+      return;
+    }
+    if (el.dataset.rider !== undefined || el.dataset.smite !== undefined) {   // a rider switched on or off for this weapon (kept on this screen only)
+      const gid = el.closest("[data-gid]")?.dataset.gid, s = riderSel.get(gid) || { on: new Set(), smite: 0 };
+      if (el.dataset.rider !== undefined) { if (el.checked) s.on.add(el.dataset.rider); else s.on.delete(el.dataset.rider); } else s.smite = Number(el.value) || 0;
+      riderSel.set(gid, s);
       return;
     }
     if (el.dataset.gequip !== undefined || el.dataset.gprof !== undefined || el.dataset.gabil !== undefined) {   // a weapon's or shield's own switches

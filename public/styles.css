@@ -966,3 +966,22 @@ h4.gh small{color:var(--mute);font-weight:400}
 .resrow>b{flex:1 1 10rem}
 .resrow small{color:var(--mute)}
 .resrow input{width:4.5rem}
+
+/* areas of effect */
+.aoecover{position:absolute;inset:0;z-index:25;cursor:crosshair;touch-action:none}
+.aoebar{position:absolute;left:50%;bottom:.8rem;transform:translateX(-50%);z-index:26;width:min(96%,640px);display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;background:var(--panel);border:2px solid #ff9a3c;border-radius:12px;padding:.5rem .7rem;box-shadow:0 8px 30px rgba(0,0,0,.5)}
+.aoebar [data-n]{flex:1 1 12rem;color:var(--text)}
+.aoebar .aoehint{color:var(--mute);font-size:.85rem;flex:1 1 100%}
+.tok.aoe-hit{filter:drop-shadow(0 0 4px #ff9a3c) drop-shadow(0 0 8px rgba(255,154,60,.9))}
+.aoeplace{margin:.2rem 0 .5rem;display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
+
+/* several characters for one player */
+.whorow{display:flex;gap:.4rem;align-items:center}
+.whorow .charbtn{flex:1}
+.charbtn.on{border-color:var(--brass)}
+
+/* damage riders: Sneak Attack, Divine Smite... */
+.riders{gap:.3rem .8rem}
+.riders>small{color:var(--mute)}
+.actriders{border:1px solid var(--line);border-radius:10px;margin:.6rem 0;padding:.4rem .7rem;display:grid;gap:.3rem}
+.actriders legend{color:var(--mute);font-size:.85rem;padding:0 .3rem}

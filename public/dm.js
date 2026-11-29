@@ -1,3 +1,5 @@
+import { areaFrom } from "./aoe.js";
+import { placeArea } from "./aoeui.js";
 import { oaTriggers, engagedIds, reachFromAttacks, sideOf } from "./engage.js";
 import { weaponOf } from "./gear.js";
 import { featTotals } from "./feats.js";
@@ -2163,6 +2165,8 @@ async function dmUseAction({ kind, ref, tid, pre = [] }) {
   openActionDialog({
     doc: combatDoc || document,
     actor: { id: tid, name: actor.name }, kind, ref, label, spell, attack, noSlots: true, slots: {}, ...extra, preselect: pre,
+    area: kind === "attack" ? areaFrom(`${(cr.attacks || []).find((x) => x.id === ref)?.notes || ""}`) : undefined,
+    place: $("#stage").offsetParent ? (area, done) => placeArea({ mv, root: $("#stage"), area, actor, ents: state.ents, grid: gridOf(), onDone: done }) : undefined,   // (only where the map is showing)
     tokens: state.ents.map((e) => ({ id: e.id, name: e.name + (e.hidden ? " (hidden)" : ""), type: e.type, hp: e.hp, maxHp: e.maxHp, x: e.x, y: e.y })),
     grid: { on: state.grid.on, size: state.grid.size, mapW: state.mapW, mapH: state.mapH }, dm: true,
     share: { get: () => shareDm, set: rollHooks.setShare },
