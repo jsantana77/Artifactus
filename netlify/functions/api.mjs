@@ -50,6 +50,7 @@
 //   PUT    /api/account/characters/ID     rename             { name }
 //   DELETE /api/account/characters/ID     delete (not while it is in a campaign)
 //   GET|PUT /api/account/char/ID          a character's sheet, notes, spells (compare-and-set on rev)
+//   GET    /api/account/bestiary      every creature from every campaign on the account (the DM's monster library)
 //   POST   /api/account/join              ask to join a campaign with a character  { code, charId }
 //   DELETE /api/account/playing/CODE      leave a campaign, or cancel the request
 //   POST   /api/join/CODE                 DM answers a request     { action: "approve"|"deny", reqId, pid }
@@ -633,6 +634,24 @@ export default async (req) => {
       a.playing ||= [];
       const charKey = (id) => `char/${a.id}/${id}`;
       const summaryOf = (doc) => { const i = readSheet(doc).char.info; return i.class ? `${i.class} ${i.level}` : `Level ${i.level}`; };
+
+      // Every creature from every campaign on this account, for the DM's monster library.
+      if (sub === "bestiary" && req.method === "GET") {
+        const out = [];
+        let bytes = 0, truncated = false;
+        for (const c of campaigns()) {
+          const [bdoc, camp] = await Promise.all([store.get(`bestiary/${c.code}`, { type: "json" }), store.get(`camp/${c.code}`, { type: "json" })]);
+          const cname = camp?.campaign?.name?.trim() || c.name || `Campaign ${c.code}`;
+          for (const cr of cleanCreatures(bdoc || {}).creatures) {
+            const size = JSON.stringify(cr).length;
+            if (bytes + size > 4500000) { truncated = true; break; }
+            bytes += size;
+            out.push({ campaign: c.code, campaignName: cname, creature: cr });
+          }
+          if (truncated) break;
+        }
+        return reply({ creatures: out, truncated });
+      }
 
       if (sub === "me" && req.method === "GET") {
         const characters = await Promise.all(a.characters.map(async (c) => ({ id: c.id, name: c.name, summary: summaryOf(await store.get(charKey(c.id), { type: "json" })) })));
@@ -1338,7 +1357,7 @@ export default async (req) => {
 
     // A player asks to move their character. Nothing moves until the DM approves.
     if (route === "move" && req.method === "POST") {
-      const { id, x, y, path: rawPath, dash } = await req.json().catch(() => ({}));
+      const { id, x, y, path: rawPath, dash, disengage } = await req.json().catch(() => ({}));
       let path = null;
       if (rawPath !== undefined && rawPath !== null) {
         if (!Array.isArray(rawPath) || rawPath.length < 2 || rawPath.length > MAX_PATH) return fail(400, "Bad route.");
@@ -1355,7 +1374,7 @@ export default async (req) => {
       if (!state.mapOn) return fail(403, "The map isn't showing right now.");
       if (state.init?.on) { if (state.init.turnId !== e.id) return fail(403, "It isn't your turn."); }
       else if (!state.freeExplore) return fail(403, "Free explore is off. Ask your DM.");
-      const rec = { id: e.id, x: nx, y: ny, t: Date.now() };
+      const rec = { id: e.id, x: nx, y: ny, t: Date.now(), ...(disengage ? { dis: true } : {}) };
       if (path) {
         const steps = path.length - 1, a = moveAllowance(await speedOf(e), e, state.init, !!dash);
         if (a.limited && steps > a.maxSteps) {

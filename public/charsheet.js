@@ -315,7 +315,8 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
       const own = g.from ? `<label class="check"><input type="checkbox" data-gprof ${g.prof !== false ? "checked" : ""}> Proficient</label>
         <select data-gabil aria-label="Attack ability"><option value="">Ability: automatic (${a.abil.toUpperCase()})</option>${ABK.map((k) => `<option value="${k}" ${g.abil === k ? "selected" : ""}>${ABIL_NAMES[k]}</option>`).join("")}</select>` : "";
       return `<div class="gearrow" data-gid="${g.id}">${head}
-        <div class="gnums"><b>${esc(a.bonusText)}</b> to hit · <b>${esc(a.shown)}</b>${a.vers ? ` <small>(${esc(a.vers)})</small>` : ""}${a.mastery ? ` <small title="${esc(MASTERY[a.mastery][1])}">· ${MASTERY[a.mastery][0]}</small>` : ""}${own ? `<div class="gown">${own}</div>` : ""}</div>
+        <div class="gnums"><b>${esc(a.bonusText)}</b> to hit · <b>${esc(a.shown)}</b>${a.vers ? ` <small>(${esc(a.vers)})</small>` : ""}${a.mastery ? ` <small title="${esc(MASTERY[a.mastery][1])}">· ${MASTERY[a.mastery][0]}</small>` : ""}${own ? `<div class="gown">${own}</div>` : ""}
+          ${a.power ? `<div class="gown"><button type="button" class="btn small" data-act="gpower" aria-pressed="${a.power.on}" title="${esc(a.power.feat)}: take −5 to hit for +10 damage">${esc(a.power.feat)} −5/+10: ${a.power.on ? "on" : "off"}</button></div>` : ""}</div>
         <div class="atkbtns"><button class="rollbtn" type="button" data-act="gatk">Attack</button><button class="rollbtn" type="button" data-act="gdmg">Damage</button>
           ${onUse ? '<button class="rollbtn use" type="button" data-act="guse" title="Choose who to attack, and the dice roll themselves">On a target…</button>' : ""}
           ${g.from ? "" : '<button class="btn small ghost" type="button" data-act="gedit">Edit</button>'}</div></div>`;
@@ -611,6 +612,11 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     if (!b) return;
     const act = b.dataset.act;
     if (act === "fdel" || act === "fhp") { featAct(act, b); return; }
+    if (act === "gpower") {   // Sharpshooter's or Great Weapon Master's −5/+10, on or off for this weapon
+      const gid = b.closest("[data-gid]")?.dataset.gid;
+      store.mutate((d) => { const g = (charOf(d).gear || []).find((x) => x.id === gid); if (g) { if (g.power === false) delete g.power; else g.power = false; } }, { key: `g:${gid}:power`, delay: 150 });
+      return;
+    }
     if (act === "gatk" || act === "gdmg" || act === "guse" || act === "gedit" || act === "gadd") { gearAct(act, b.closest("[data-gid]")?.dataset.gid); return; }
     if (act === "rollatk" || act === "rolldmg") { (act === "rollatk" ? rollAttack : rollDamage)(b.closest("[data-id]").dataset.id); return; }
     if (act === "useatk") { const a = charOf(store.view).attacks.find((x) => x.id === b.closest("[data-id]").dataset.id); if (a) onUse(a); return; }

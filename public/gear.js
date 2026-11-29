@@ -102,6 +102,7 @@ export function cleanGear(g) {
     out.prof = g?.prof !== false;
     out.atkMisc = int(g?.atkMisc, -10, 10);
     out.dmgMisc = int(g?.dmgMisc, -10, 10);
+    if (g?.power === false) out.power = false;   // the player turned Sharpshooter's or Great Weapon Master's −5/+10 off for this weapon
   } else {
     out.equipped = g?.equipped !== false;
     if (kind === "focus") { out.base = FOCI.some((f) => f.id === g?.base) ? g.base : "other"; out.focusDc = !!g?.focusDc; }
@@ -142,13 +143,17 @@ export function gearAttack(c, g) {
     abil = can.reduce((best, k) => (modOf(ab[k]) > modOf(ab[best]) ? k : best), abil);
   }
   const m = modOf(ab[abil]), magic = Number(g.magic) || 0;
-  const bonus = m + (g.prof !== false ? P : 0) + magic + (Number(g.atkMisc) || 0) + (w.type === "ranged" && featTotals(c).archery ? 2 : 0);   // (the Archery fighting style)
-  const db = m + magic + (Number(g.dmgMisc) || 0);
+  const ft = featTotals(c);
+  // Sharpshooter (ranged) and Great Weapon Master (heavy melee), 2014 rules: −5 to hit, +10 damage, unless switched off on this weapon
+  const powerFeat = g.prof === false ? "" : ft.sharpshooter && w.type === "ranged" ? "Sharpshooter" : ft.gwm14 && w.type === "melee" && w.props.includes("heavy") ? "Great Weapon Master" : "";   // (only with a weapon they're proficient with)
+  const powerOn = !!powerFeat && g.power !== false;
+  const bonus = m + (g.prof !== false ? P : 0) + magic + (Number(g.atkMisc) || 0) + (w.type === "ranged" && ft.archery ? 2 : 0) + (powerOn ? -5 : 0);   // (the Archery fighting style)
+  const db = m + magic + (Number(g.dmgMisc) || 0) + (powerOn ? 10 : 0) + (ft.gwm24 && w.props.includes("heavy") ? P : 0);
   const parts = [{ dice: withBonus(w.dice, db), type: w.dtype }, ...(g.extra || []).map((e) => ({ dice: e.dice, type: e.type }))];
   const damage = parts.map((p) => `${p.dice} ${p.type}`).join(" + ");          // what is rolled (and what the server reads)
   const shown = parts.map((p) => `${showDice(p.dice)} ${p.type}`).join(" + ");  // what is shown
   const vers = w.props.includes("versatile") && w.vers ? `${withBonus(w.vers, db)} ${w.dtype} with two hands` : "";
-  return { id: g.id, name: g.name, abil, bonus, bonusText: `${bonus >= 0 ? "+" : "−"}${Math.abs(bonus)}`, damage, shown, parts, vers, w, mastery: w.mastery };
+  return { id: g.id, name: g.name, abil, power: powerFeat ? { feat: powerFeat, on: powerOn } : null, bonus, bonusText: `${bonus >= 0 ? "+" : "−"}${Math.abs(bonus)}`, damage, shown, parts, vers, w, mastery: w.mastery };
 }
 
 /* What equipped shields and foci add: AC, and the spell attack and save DC bonuses. (Only the best of each counts.) */
@@ -186,9 +191,9 @@ export function syncGearFromItems(c, items) {
     const want = cleanGear({ ...it.gear, id: `inv${idOk(it.id)}`.slice(0, 24), from: it.id, name: it.gear.name || it.name });
     const have = c.gear.find((g) => g.from === it.id);
     if (!have) { c.gear.push(want); changed = true; continue; }
-    const keep = { equipped: have.equipped, prof: have.prof, abil: have.abil };
+    const keep = { equipped: have.equipped, prof: have.prof, abil: have.abil, power: have.power };
     const next = { ...want, id: have.id };
-    if (want.kind === "weapon") { next.prof = keep.prof; next.abil = keep.abil; } else next.equipped = keep.equipped;
+    if (want.kind === "weapon") { next.prof = keep.prof; next.abil = keep.abil; if (keep.power === false) next.power = false; } else next.equipped = keep.equipped;
     if (JSON.stringify(next) !== JSON.stringify(have)) { Object.keys(have).forEach((k) => delete have[k]); Object.assign(have, next); changed = true; }
   }
   const ids = new Set(given.map((it) => it.id));

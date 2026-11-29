@@ -916,3 +916,44 @@ h4.gh small{color:var(--mute);font-weight:400}
 .featrow{border:1px solid var(--line);border-radius:10px;padding:.5rem .6rem;display:grid;gap:.3rem}
 .featrow .hint{margin:.1rem 0}
 .featadd select{max-width:28rem}
+
+/* the monster library */
+.mondlg{width:min(96vw,760px);max-height:92dvh}
+.monhead{display:flex;justify-content:space-between;align-items:center;gap:.6rem}
+.monfilters{display:flex;gap:.5rem;margin:.6rem 0;flex-wrap:wrap}
+.monfilters input{flex:1 1 14rem}
+.monfilters select{width:auto}
+.monlist{list-style:none;margin:0;padding:0;display:grid;gap:.35rem;max-height:58dvh;overflow:auto}
+.monlist li{border:1px solid var(--line);border-radius:10px;padding:.4rem .6rem}
+.monrow{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
+.monrow small{color:var(--mute);flex:1 1 12rem}
+.monname{background:none;border:0;color:var(--text);font-weight:700;cursor:pointer;padding:0;text-align:left}
+.monname[aria-expanded="true"]{color:var(--brass)}
+.monprev{margin-top:.5rem}
+.moncredit{font-size:.78rem;margin-top:.5rem}
+
+/* engagement and opportunity attacks */
+.tok.engaged{filter:drop-shadow(0 0 3px #e0505c) drop-shadow(0 0 6px rgba(224,80,92,.8))}
+.oabar{position:fixed;left:1rem;bottom:1rem;z-index:1500;max-width:min(92vw,560px);max-height:50dvh;overflow:auto;background:var(--panel);border:2px solid #d9525f;border-radius:12px;padding:.6rem .8rem;box-shadow:0 8px 30px rgba(0,0,0,.5)}
+.oabar[hidden]{display:none}
+.oabar h3{margin:0 0 .3rem;font-size:1rem;color:#f08a93}
+.oarow{display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;margin:.35rem 0}
+.oarow>span{flex:1 1 14rem}
+.oabox{position:absolute;left:50%;top:.6rem;transform:translateX(-50%);z-index:40;width:min(94%,560px);background:var(--panel);border:2px solid #d9525f;border-radius:12px;padding:.6rem .8rem;display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;box-shadow:0 8px 30px rgba(0,0,0,.5)}
+.oabox[hidden]{display:none}
+.oabox .oabtns{display:flex;gap:.4rem;flex-wrap:wrap}
+/* side by side: the map and a panel on one screen */
+.pview.sbs:not(.split){grid-template-columns:minmax(0,1fr) minmax(320px,44%);grid-template-rows:auto minmax(0,1fr) auto}
+.pview.sbs:not(.split)>.ptop{grid-column:1/-1}
+.pview.sbs:not(.split)>.mapwrap{grid-column:1;grid-row:2}
+.pview.sbs:not(.split)>.sheet{position:static;grid-column:2;grid-row:2;max-height:none;min-height:0;overflow:auto;border-top:0;border-left:2px solid var(--brass)}
+.pview.sbs:not(.split):has(>.sheet[hidden])>.mapwrap{grid-column:1/-1}
+.pview.sbs:not(.split)>.dock{grid-column:1/-1;grid-row:3}
+@media (max-width:760px){
+  .pview.sbs:not(.split){grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,45%) minmax(0,1fr) auto}
+  .pview.sbs:not(.split)>.mapwrap{grid-column:1;grid-row:2}
+  .pview.sbs:not(.split)>.sheet{grid-column:1;grid-row:3;border-left:0;border-top:2px solid var(--brass)}
+  .pview.sbs:not(.split):has(>.sheet[hidden]){grid-template-rows:auto minmax(0,1fr) 0 auto}
+  .pview.sbs:not(.split):has(>.sheet[hidden])>.mapwrap{grid-row:2/4}
+  .pview.sbs:not(.split)>.dock{grid-column:1;grid-row:4}
+}

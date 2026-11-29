@@ -6,7 +6,8 @@ import { openPopout } from "./popout.js";
 import { mountRoller, rand } from "./dice.js";
 import { SheetStore, mountBook, mountNotes } from "./sheet.js";
 import { mountChar, charOf } from "./charsheet.js";
-import { gearSummary, syncGearFromItems } from "./gear.js";
+import { gearSummary, syncGearFromItems, gearAttack, weaponOf } from "./gear.js";
+import { engagedIds } from "./engage.js";
 import { Library } from "./library.js";
 import { CAMPAIGN_FIELDS, SESSION_FIELDS, prettyDate } from "./campaign.js";
 
@@ -281,6 +282,7 @@ function updateMoveBar() {
   $("#moveSend").disabled = !(routeLast && routeLast.steps >= 1);
   $("#moveUndo").disabled = $("#moveClear").disabled = !(routeLast && routeLast.steps >= 1);
   $("#moveDash").hidden = !(a?.limited && allowance.normal.speed > 0);
+  $("#moveDis").hidden = !st?.init?.on;
   $("#moveDash").setAttribute("aria-pressed", dashing);
 }
 
@@ -367,7 +369,8 @@ $("#moveSend").onclick = async () => {
     if (other) { mapMsg(`${other.name} is standing there. Pick an empty square to stop on.`); return; }
     const path = info.points.map((p) => [p.x, p.y]);
     try {
-      const r = await call(`move/${room}`, { method: "POST", body: { id: me, path, dash: dashing || undefined }, ...auth() });
+      const r = await call(`move/${room}`, { method: "POST", body: { id: me, path, dash: dashing || undefined, disengage: disengaging || undefined }, ...auth() });
+      disengaging = false; $("#moveDis").setAttribute("aria-pressed", "false");
       pendingMove = { t: r.t, x: path[path.length - 1][0], y: path[path.length - 1][1], path, sent: Date.now() };
       mapMode = null;
       stopRoute();
@@ -383,7 +386,8 @@ $("#moveSend").onclick = async () => {
   if (!moveSel) return;
   const spot = moveSel;
   try {
-    const r = await call(`move/${room}`, { method: "POST", body: { id: me, x: spot.x, y: spot.y }, ...auth() });
+    const r = await call(`move/${room}`, { method: "POST", body: { id: me, x: spot.x, y: spot.y, disengage: disengaging || undefined }, ...auth() });
+    disengaging = false; $("#moveDis").setAttribute("aria-pressed", "false");
     pendingMove = { t: r.t, x: spot.x, y: spot.y, sent: Date.now() };
     moveSel = null;
     mapMode = null;
@@ -415,6 +419,8 @@ function render() {
   const fog = st.fog || { on: false, rev: 0 };
   mv.setFog(showMap && fog.on, `${st.locId || ""}:${fog.rev}`, fog.rev ? `/api/fog/${room}${lp}?v=${fog.rev}` : null);
   mv.update({ ents: st.ents, grid: st.grid, turnId: I.on ? I.turnId : null });
+  engagedNow = I.on ? engagedIds(st.ents.filter((e) => e.type !== "object"), { size: st.grid?.size, mapW: st.mapW, mapH: st.mapH }, (e) => Number(e.reach) || 5) : new Set();
+  applyEngaged();
 
   if (me && !st.ents.some((e) => e.id === me && e.type === "pc")) { saveSession(null); return; }
   const turn = I.on ? st.ents.find((e) => e.id === I.turnId) : null;
@@ -497,7 +503,7 @@ function bindStore() {
   if (storePid === me) return;
   storePid = me;
   store = new SheetStore(room, me, auth());
-  store.subscribe(() => { if (store.status === "auth") logout("Your login changed, so please sign in again."); else queueMicrotask(syncMyGear); });   // (gear the DM gave follows once the sheet is loaded)
+  store.subscribe(() => { if (store.status === "auth") logout("Your login changed, so please sign in again."); else { queueMicrotask(syncMyGear); queueMicrotask(syncOA); } });   // (gear the DM gave follows once the sheet is loaded)
   for (const [sel, mount, opts] of [
     ["#charBody", mountChar, { hp: hpOpts, onRoll: sheetRoll, onUse: (a) => useAction("attack", a) }],
     ["#spellBody", mountBook, { canEdit: true, library, onCast: (sp) => useAction("spell", sp) }],
@@ -792,6 +798,46 @@ function syncMyGear() {
   if (syncGearFromItems(probe, items)) store.mutate((d) => syncGearFromItems(charOf(d), items), { key: "gear-sync", delay: 300 });
 }
 
+/* ---------- moving away without provoking, and taking an opportunity attack ---------- */
+let disengaging = false;
+let engagedNow = new Set();   // tokens in melee with an enemy (they glow); re-applied as the map adds token elements
+const applyEngaged = () => $("#map").querySelectorAll(".tok[data-id]").forEach((el) => el.classList.toggle("engaged", engagedNow.has(el.dataset.id)));
+new MutationObserver(applyEngaged).observe($("#map"), { childList: true, subtree: true });
+$("#moveDis").onclick = () => { disengaging = !disengaging; $("#moveDis").setAttribute("aria-pressed", String(disengaging)); mapMsg(disengaging ? "Disengaging: enemies won't get opportunity attacks as you move away (it uses your action)." : ""); };
+const oaSeen = new Set(JSON.parse(sessionStorage.getItem("oaSeen") || "[]"));
+let oaChoices = [];
+function syncOA() {
+  const box = $("#oaBox");
+  const p = (st?.oa || []).find((x) => x.by === me && Date.now() - x.t < 180000 && !oaSeen.has(x.id));
+  if (!p) { box.hidden = true; box.innerHTML = ""; return; }
+  if (box.dataset.id === p.id && !box.hidden && (box.dataset.full === "1" || !store?.loaded)) return;   // (fill in the weapons once the sheet has loaded)
+  const c = store?.loaded ? charOf(store.view) : null, target = st.ents.find((e) => e.id === p.at);
+  box.dataset.full = c ? "1" : "";
+  oaChoices = c ? [...(c.gear || []).filter((g) => g.kind === "weapon" && weaponOf(g).type !== "ranged").map((g) => { const a = gearAttack(c, g); return { id: g.id, name: a.name, bonus: a.bonusText, damage: a.damage }; }),
+    ...(c.attacks || []).filter((a) => String(a.name || "").trim()).map((a) => ({ id: a.id, name: a.name, bonus: a.bonus, damage: a.damage }))] : [];
+  box.dataset.id = p.id;
+  box.dataset.at = p.at;
+  box.innerHTML = `<b>Opportunity attack!</b> <span>${esc(target?.name || p.name)} is leaving your reach. Use your reaction?</span>
+    <span class="oabtns">${oaChoices.map((w, i) => `<button type="button" class="btn small primary" data-oai="${i}">${esc(w.name)}</button>`).join("")}<button type="button" class="btn small" data-oano>Let them go</button></span>`;
+  box.hidden = false;
+}
+$("#oaBox").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  const box = $("#oaBox");
+  oaSeen.add(box.dataset.id);
+  sessionStorage.setItem("oaSeen", JSON.stringify([...oaSeen].slice(-50)));
+  if (b.dataset.oai !== undefined) { const w = oaChoices[Number(b.dataset.oai)]; if (w) useAction("attack", w, { preselect: [box.dataset.at] }); }
+  box.hidden = true;
+  syncOA();
+});
+
+/* ---------- side by side: the map and a panel next to each other on one screen ---------- */
+const splitRoot = document.querySelector(".pview");
+const setSplit = (on) => { splitRoot.classList.toggle("sbs", on); $("#splitBtn").setAttribute("aria-pressed", String(on)); try { localStorage.setItem("splitView", on ? "1" : ""); } catch {} };
+$("#splitBtn").onclick = () => { const on = !splitRoot.classList.contains("sbs"); setSplit(on); if (on && $("#sheet").hidden) document.querySelector('[data-sheet="char"]')?.click(); };
+setSplit((() => { try { return localStorage.getItem("splitView") === "1"; } catch { return false; } })());
+
 /* ---------- the DM's look-around photo ---------- */
 /* When the DM shows a 360° photo it opens full screen for everyone. Players can look all around in it (unless the DM has locked the
    view), go back to the map, and come back with the Look around button. If the DM points everyone somewhere new, it glides there. */
@@ -820,7 +866,7 @@ $("#panoBtn").onclick = () => { if (st?.pano) openPano(st.pano); };
 /* ---------- using an attack or a spell on a target ---------- */
 /* The dice are rolled by the server: attacks against the target's armor class, the target's own saving throw against your spell save DC,
    damage, and the spell slot. Numbers float over the tokens as soon as it's done. */
-function useAction(kind, item) {
+function useAction(kind, item, extra = {}) {
   if (!me || !st) { mapMsg("Sign in as your character first."); return; }
   const sheet = store?.view;
   const pc = sheet ? pcFromSheet(sheet) : null;
@@ -835,6 +881,7 @@ function useAction(kind, item) {
     tokens, grid: { on: st.grid?.on, size: st.grid?.size, mapW: st.mapW, mapH: st.mapH }, dm: false,
     send: (body) => call(`act/${room}`, { method: "POST", body: { actor: me, ...body }, ...auth() }),
     onResult: () => { store?.load?.(); poll(); },
+    ...extra,
   });
 }
 
@@ -862,6 +909,7 @@ async function poll() {
       render();
       syncPano();
       syncMyGear();
+      syncOA();
       showFx(r.fx, r.now);
       fxSeq = r.fxSeq ?? fxSeq;
       if (first || !session) maybeAskLogin();

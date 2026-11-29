@@ -38,6 +38,7 @@
   <header class="ptop">
     <div class="who"><span class="code" id="pcode"></span><span class="conn" id="conn" title="Connection"></span>
       <button class="btn small" id="whoBtn" type="button">Log in</button>
+      <button class="btn small" id="splitBtn" type="button" aria-pressed="false" title="Show the map and your sheet (or any panel) side by side on this screen">Side by side</button>
       <button class="btn small" id="popBtn" type="button" hidden title="Open the map in its own window so you can put it on a second screen">Map on 2nd screen</button>
       <button class="btn small" id="panoBtn" type="button" hidden title="Look around: your DM is showing a 360° view">Look around</button>
       <button class="btn small" id="popSheetBtn" type="button" hidden title="Open your sheet, spells, notes and dice in their own window so you can put them on a second screen">Sheet on 2nd screen</button></div>
@@ -45,6 +46,7 @@
   </header>
   <div class="mapwrap" id="mapWrap">
     <div id="map"></div>
+    <div class="oabox" id="oaBox" hidden role="alert"></div>
     <div class="mapfloat" id="mapFloat" hidden>
       <div class="mapbtns">
         <button class="btn" id="pingBtn" type="button" aria-pressed="false">Ping</button>
@@ -56,6 +58,7 @@
         <span class="moveinfo" id="moveInfo">Move here?</span>
         <button class="btn small" id="moveUndo" type="button" hidden>Undo</button>
         <button class="btn small" id="moveClear" type="button" hidden>Clear</button>
+        <button class="btn small" id="moveDis" type="button" aria-pressed="false" hidden title="Spend your action to move away without opportunity attacks">Disengage</button>
         <button class="btn small" id="moveDash" type="button" aria-pressed="false" hidden title="Spend your action to move twice as far this turn">Dash</button>
         <button class="btn small primary" id="moveSend" type="button">Send to DM</button>
         <button class="btn small" id="moveCancel" type="button">Cancel</button>

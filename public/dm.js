@@ -1,3 +1,5 @@
+import { oaTriggers, engagedIds, reachFromAttacks, sideOf } from "./engage.js";
+import { weaponOf } from "./gear.js";
 import { featTotals } from "./feats.js";
 import { subclassEffects } from "./subeffects.js";
 import { gearSummary, syncGearFromItems } from "./gear.js";
@@ -55,20 +57,25 @@ const rollHooks = {
 };
 
 /* ---------- map ---------- */
+const dragFrom = new Map();   // where a dragged token started (for opportunity attacks)
 const mv = new MapView($("#stage"), {
   interactive: true,
   emptyText: "Upload a map to get started.",
   onMove(id, x, y) {
     const e = ent(id);
     if (!e) return;
+    if (!dragFrom.has(id)) dragFrom.set(id, [e.x, e.y]);
     e.x = x; e.y = y;
     bump(); scheduleSave(300);
   },
   onMoveEnd(id, x, y) {
     const e = ent(id);
     if (!e) return;
+    const from = dragFrom.get(id) || [e.x, e.y];
+    dragFrom.delete(id);
     e.x = x; e.y = y;
     bump(); scheduleSave(300);
+    checkOA(id, [from, [x, y]]);
   },
   onSelect(id) { select(id); },
   onResize(id, p) {   // dragged a handle on the selected token
@@ -280,6 +287,7 @@ function renderMap() {
     turnId: state.init.on ? state.init.turnId : null,
     selId,
   });
+  markEngaged($("#stage"), state);
   mv.setFog(state.fog.on, `${state.locId}:${state.fog.rev}`, state.fog.rev ? `/api/fog/${room}${locPath()}?v=${state.fog.rev}` : null);
   $("#upload").textContent = state.locId ? "Replace map" : "Upload map";
   locs?.refreshQuick();
@@ -1119,7 +1127,7 @@ $("#startBtn").onclick = () => {
   else {
     if (!I.list.length) { toast("Add some tokens to initiative first."); return; }
     sortInit();
-    I.on = true; I.round = 1; I.turnId = I.list[0].id;
+    I.on = true; I.round = 1; I.turnId = I.list[0].id; state.reacted = {}; state.oa = [];
   }
   changed();
 };
@@ -1136,6 +1144,7 @@ function step(dir) {
     if (e && !e.down) break;
   }
   I.turnId = I.list[idx].id;
+  if (state.reacted) delete state.reacted[I.turnId];   // (a creature's reaction comes back at the start of its turn)
   changed();
 }
 $("#nextBtn").onclick = () => step(1);
@@ -1970,10 +1979,11 @@ function renderMoves() {
 async function resolveMove(req, ok) {
   handledMoves.add(`${req.id}:${req.t}`);
   const e = ent(req.id);
-  let feet = 0;
+  let feet = 0, oaPath = null;
   if (ok && e) {
     const hasPath = Array.isArray(req.path) && req.path.length > 1;
     const end = hasPath ? { x: req.path[req.path.length - 1][0], y: req.path[req.path.length - 1][1] } : mv.snapPoint(req.x, req.y);
+    oaPath = hasPath ? req.path : [[e.x, e.y], [end.x, end.y]];
     e.x = end.x; e.y = end.y;
     if (hasPath) {
       feet = req.cost ?? (req.path.length - 1) * FT_PER_SQUARE;
@@ -1990,6 +2000,7 @@ async function resolveMove(req, ok) {
   pendingMoves = pendingMoves.filter((m) => m.id !== req.id);
   changed();
   renderMoves();
+  if (ok && e && oaPath) checkOA(e.id, oaPath, { dis: !!req.dis });
   refreshOverlays();
   call(`move/${room}/${req.id}`, { method: "DELETE", pin }).catch(() => {});
   toast(ok ? `${e?.name || "Player"} moved${feet ? ` ${feet} ft` : ""}.` : `Denied ${e?.name || "the"} move.`);
@@ -2128,7 +2139,7 @@ $("#panoHide").onclick = hidePano;
 
 /* ---------- using a creature's attacks and spells ---------- */
 /* From a stat block's "Use…": choose targets, and the server rolls it: attacks against armor class, the targets' own saves, damage. */
-async function dmUseAction({ kind, ref, tid }) {
+async function dmUseAction({ kind, ref, tid, pre = [] }) {
   const actor = ent(tid);
   if (!actor) return;
   const lib = await ensureCreatures().list();
@@ -2151,7 +2162,7 @@ async function dmUseAction({ kind, ref, tid }) {
   }
   openActionDialog({
     doc: combatDoc || document,
-    actor: { id: tid, name: actor.name }, kind, ref, label, spell, attack, noSlots: true, slots: {}, ...extra,
+    actor: { id: tid, name: actor.name }, kind, ref, label, spell, attack, noSlots: true, slots: {}, ...extra, preselect: pre,
     tokens: state.ents.map((e) => ({ id: e.id, name: e.name + (e.hidden ? " (hidden)" : ""), type: e.type, hp: e.hp, maxHp: e.maxHp, x: e.x, y: e.y })),
     grid: { on: state.grid.on, size: state.grid.size, mapW: state.mapW, mapH: state.mapH }, dm: true,
     share: { get: () => shareDm, set: rollHooks.setShare },
@@ -2198,6 +2209,67 @@ $("#actList").addEventListener("click", async (e) => {
   pollState();
 });
 $("#autoApply").onchange = (e) => { state.autoApply = e.target.checked; changed(); };
+/* ---------- engagement and opportunity attacks ---------- */
+const oaBar = Object.assign(document.createElement("div"), { className: "oabar", hidden: true });
+oaBar.setAttribute("role", "region"); oaBar.setAttribute("aria-label", "Opportunity attacks");
+document.body.appendChild(oaBar);
+let oaQueue = [];   // enemies' opportunity attacks, waiting for the DM
+const OA_TTL = 180000;
+const gridOf = () => ({ size: state.grid?.size, mapW: state.mapW, mapH: state.mapH });
+const pcReach = (pid) => { const o = sheets.get(pid); if (!o?.store?.loaded) return 5; return (charOf(o.store.view).gear || []).some((g) => g.kind === "weapon" && weaponOf(g).props.includes("reach")) ? 10 : 5; };
+const reachOf = (e) => (e.type === "pc" ? pcReach(e.id) : Number(e.reach) || 5);
+let engagedNow = new Set();
+const applyEngaged = (root) => root.querySelectorAll(".tok[data-id]").forEach((el) => el.classList.toggle("engaged", engagedNow.has(el.dataset.id)));
+new MutationObserver(() => applyEngaged($("#stage"))).observe($("#stage"), { childList: true, subtree: true });   // (the map adds token elements a moment after it is told about them)
+function markEngaged(root, s) {
+  engagedNow = s.init?.on ? engagedIds(s.ents.filter((e) => e.type !== "object"), gridOf(), reachOf) : new Set();
+  applyEngaged(root);
+}
+/* In combat, when a creature leaves an enemy's reach: an enemy's chance goes to the DM, a player's to that player. */
+async function checkOA(moverId, path, { dis = false } = {}) {
+  if (!state.init?.on || dis || !state.grid?.size) return;
+  const mover = ent(moverId);
+  if (!mover || !sideOf(mover)) return;
+  const lib = await ensureCreatures().list().catch(() => []);
+  const byCid = new Map(lib.map((c) => [c.id, c]));
+  let touched = false;
+  for (const e of state.ents) {   // an enemy's reach comes from its stat block's melee attacks (kept on the token for the players' map)
+    if (e.type !== "enemy" || !byCid.has(e.cid)) continue;
+    const r = reachFromAttacks(byCid.get(e.cid).attacks);
+    if ((Number(e.reach) || 5) !== r) { e.reach = r; touched = true; }
+  }
+  const ids = oaTriggers({ mover, path, ents: state.ents, g: gridOf(), reachOf, canReact: (h) => !h.down && !(h.hp != null && h.hp <= 0) && !state.reacted?.[h.id] });
+  const now = Date.now();
+  for (const hid of ids) {
+    const h = ent(hid);
+    if (h.type === "pc") { state.oa = (state.oa || []).filter((p) => now - p.t < OA_TTL); state.oa.push({ id: uid(), by: hid, at: moverId, name: mover.name, t: now }); touched = true; }
+    else oaQueue.push({ id: uid(), by: hid, at: moverId, t: now, attacks: (byCid.get(h.cid)?.attacks || []).filter((a) => a.kind === "melee" || a.kind === "either").map((a) => ({ id: a.id, name: a.name || "Attack" })) });
+  }
+  if (touched) changed();
+  renderOA();
+  if (ids.length) toast(`${ids.map((i) => ent(i)?.name).filter(Boolean).join(" and ")} can make an opportunity attack on ${mover.name}.`);
+}
+function renderOA() {
+  const now = Date.now();
+  oaQueue = oaQueue.filter((p) => now - p.t < OA_TTL && ent(p.by) && ent(p.at));
+  const waiting = (state.oa || []).filter((p) => now - p.t < OA_TTL && ent(p.by));
+  oaBar.hidden = !oaQueue.length && !waiting.length;
+  oaBar.innerHTML = oaBar.hidden ? "" : `<h3>Opportunity attacks</h3>${oaQueue.map((p) => `<div class="oarow" data-oa="${p.id}"><span><b>${esc(ent(p.by).name)}</b> can strike <b>${esc(ent(p.at).name)}</b>, who is leaving its reach.</span>
+      ${p.attacks.map((a) => `<button type="button" class="btn small primary" data-oaatk="${esc(a.id)}">${esc(a.name)}</button>`).join("") || "<small>(no melee attacks on its stat block)</small>"}
+      <button type="button" class="btn small" data-oaskip>Skip</button></div>`).join("")}
+    ${waiting.map((p) => `<div class="oarow" data-oaw="${p.id}"><span>Waiting for <b>${esc(ent(p.by).name)}</b>: an opportunity attack on <b>${esc(ent(p.at)?.name || p.name)}</b>.</span>
+      <button type="button" class="btn small" data-oawd title="Take it back (if they disengaged, say)">Withdraw</button></div>`).join("")}`;
+}
+oaBar.addEventListener("click", (e) => {
+  const row = e.target.closest("[data-oa], [data-oaw]");
+  if (!row) return;
+  if (row.dataset.oaw && e.target.closest("[data-oawd]")) { state.oa = (state.oa || []).filter((p) => p.id !== row.dataset.oaw); changed(); renderOA(); return; }
+  const p = oaQueue.find((x) => x.id === row.dataset.oa);
+  if (!p) return;
+  const atk = e.target.closest("[data-oaatk]");
+  if (atk) { (state.reacted ||= {})[p.by] = true; changed(); dmUseAction({ kind: "attack", ref: atk.dataset.oaatk, tid: p.by, pre: [p.at] }); }
+  if (atk || e.target.closest("[data-oaskip]")) { oaQueue = oaQueue.filter((x) => x !== p); renderOA(); }
+});
 
 /* A Perception roll noticed something hidden: tell the DM once. */
 const seenNoticed = new Map();

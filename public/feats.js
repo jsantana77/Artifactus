@@ -248,7 +248,7 @@ export function cleanFeats(list) {
 }
 
 /* ---------- what a character's feats add up to ---------- */
-const empty = () => ({ asi: {}, asiEpic: {}, skills: {}, skillUp: {}, expert: {}, saves: {}, allSkills: false, init: 0, initProf: false, speed: 0, speedFrom: [], passive: 0, hpPerLevel: 0, archery: false });
+const empty = () => ({ asi: {}, asiEpic: {}, skills: {}, skillUp: {}, expert: {}, saves: {}, allSkills: false, init: 0, initProf: false, speed: 0, speedFrom: [], passive: 0, hpPerLevel: 0, archery: false, sharpshooter: false, gwm14: false, gwm24: false });
 function applyOne(out, f, picks) {
   const add = (bag, k, n) => { bag[k] = (bag[k] || 0) + n; };
   for (const [k, n] of Object.entries(f.fixed)) add(f.epic ? out.asiEpic : out.asi, k, n);
@@ -273,6 +273,9 @@ function applyOne(out, f, picks) {
   out.passive += f.passive; out.hpPerLevel += f.hp;
   if (f.archery) out.archery = true;
   if (f.allSkills) out.allSkills = true;
+  if (f.id === "p14-sharpshooter") out.sharpshooter = true;          // −5 to hit, +10 damage with ranged weapons (a switch on the weapon)
+  if (f.id === "p14-great-weapon-master") out.gwm14 = true;          // the same with heavy melee weapons
+  if (f.id === "g24-great-weapon-master") out.gwm24 = true;          // + proficiency bonus damage with heavy weapons
 }
 export function featTotals(c) {
   const out = empty();
@@ -302,6 +305,9 @@ export function featApplied(c, inst) {
   if (o.passive) out.push(`+${o.passive} passive Perception`);
   if (o.hpPerLevel) out.push(`+${o.hpPerLevel} hit points a level when leveling up`);
   if (o.archery) out.push("+2 to ranged weapon attack rolls");
+  if (o.sharpshooter) out.push("−5 to hit and +10 damage on ranged weapons (a switch on each weapon, on to start with)");
+  if (o.gwm14) out.push("−5 to hit and +10 damage on heavy melee weapons (a switch on each weapon, on to start with)");
+  if (o.gwm24) out.push("proficiency bonus added to damage with heavy weapons");
   return out;
 }
 

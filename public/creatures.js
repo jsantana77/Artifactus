@@ -1,3 +1,4 @@
+import { openMonsterLibrary } from "./monlib.js";
 import { call, esc, uid } from "./common.js";
 import { merge3, applyInPlace, clone, deepEq } from "./merge.js";
 import { mod } from "./charsheet.js";
@@ -79,6 +80,7 @@ export function mountCreatures(root, { room, pin, toast, addToMap, showTab, spel
         <span class="sync" data-status>Saved</span>
         <button class="btn small primary" type="button" data-act="new-npc">New NPC</button>
         <button class="btn small primary" type="button" data-act="new-enemy">New enemy</button>
+        <button class="btn small" type="button" data-act="browse" title="The SRD monsters, and the creatures from all your campaigns">Monster library…</button>
       </header>
       <div class="creabody">
         <aside class="crealist" data-list aria-label="NPCs and enemies"></aside>
@@ -465,6 +467,8 @@ export function mountCreatures(root, { room, pin, toast, addToMap, showTab, spel
     if (!b || !doc) return;
     if (b.dataset.act === "new-npc") addCreature(blankCreature("npc"));
     else if (b.dataset.act === "new-enemy") addCreature(blankCreature("enemy"));
+    else if (b.dataset.act === "browse") openMonsterLibrary({ doc: root.ownerDocument, room, toast, card: (c) => cardHTML({ ...blankCreature(c.type), ...c }, { title: false, lib: spellFind }),
+      onAdd: (c) => addCreature({ ...blankCreature(c.type === "npc" ? "npc" : "enemy"), ...c, id: uid(), updated: Date.now() }) });
   });
   root.querySelector("[data-q]").addEventListener("input", (e) => { query = e.target.value; if (doc) renderList(); });
   root.querySelector("[data-sort]").addEventListener("change", (e) => { sort = e.target.value; if (doc) renderList(); });

@@ -85,7 +85,7 @@ export function openActionDialog(o) {
   const groups = [...new Set(o.tokens.map((t) => t.type))].sort((a, b) => (TYPE_ORDER[a] ?? 9) - (TYPE_ORDER[b] ?? 9));
   const dist = (t) => { const d = me ? squaresBetween(me, t, o.grid) : null; return d == null ? "" : t.id === o.actor.id ? "you" : `${Math.round(d)} sq`; };
   const targetRows = groups.map((g) => `<fieldset class="actgrp"><legend>${TYPE_LABEL[g] || g}</legend>${o.tokens.filter((t) => t.type === g).map((t) => `
-      <label class="acttgt"><input type="checkbox" value="${esc(t.id)}"><span class="dot" style="background:${DOT[t.type] || "#999"}"></span><b>${esc(t.name)}${t.id === o.actor.id ? " (you)" : ""}</b>
+      <label class="acttgt"><input type="checkbox" value="${esc(t.id)}" ${(o.preselect || []).includes(t.id) ? "checked" : ""}><span class="dot" style="background:${DOT[t.type] || "#999"}"></span><b>${esc(t.name)}${t.id === o.actor.id ? " (you)" : ""}</b>
         <small>${[o.dm && t.hp != null ? `HP ${t.hp}${t.maxHp != null ? "/" + t.maxHp : ""}` : "", dist(t)].filter(Boolean).join(" · ")}</small></label>`).join("")}</fieldset>`).join("");
 
   const draw = () => {
