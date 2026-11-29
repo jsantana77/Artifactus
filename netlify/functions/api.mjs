@@ -59,6 +59,7 @@
 import { raceById } from "../../public/races.js";
 import { cleanGearList, gearAttack } from "../../public/gear.js";
 import { subclassEffects } from "../../public/subeffects.js";
+import { cleanFeats, featTotals } from "../../public/feats.js";
 import { getStore } from "@netlify/blobs";
 import { classifySpell, resolveAction, summarize, pcFromSheet, parseBonus, parseDamageText, parseAc, parseSaveList, modOf } from "../../public/actionrules.js";
 
@@ -210,6 +211,7 @@ function cleanChar(c) {
   return {
     race: cleanRace(c.race),
     gear: cleanGearList(c.gear),
+    feats: cleanFeats(c.feats),
     info: {
       class: str(info.class, 40), subclass: str(info.subclass, 60), race: str(info.race, 40), background: str(info.background, 40),
       alignment: str(info.alignment, 40), player: str(info.player, 40), xp: str(info.xp, 20), level: num(info.level, 1, 20, 1),
@@ -1320,7 +1322,7 @@ export default async (req) => {
     const speedOf = async (e) => {
       if (Number.isFinite(e.speed)) return Math.max(0, Math.min(300, e.speed));
       const sheet = readSheet(await store.get(await sheetKeyFor(e.id), { type: "json" }));
-      return parseSpeed(sheet?.char?.combat?.speed) ?? 30;
+      return (parseSpeed(sheet?.char?.combat?.speed) ?? 30) + featTotals(sheet?.char).speed;   // (Mobile, Speedy and the like)
     };
 
     // The player's phone asks this when they start tracing a move, so it can show how much movement is left.

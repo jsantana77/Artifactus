@@ -1,3 +1,4 @@
+import { featTotals } from "./feats.js";
 /* Races (2014 rules and later books) and species (2024 rules): what each one gives a character, and the functions that work out
    the effect. Nothing here touches a page, so the server uses it too.
 
@@ -192,16 +193,27 @@ export function raceView(c) {
 
 /* The scores a character really has: the base scores they typed plus their race. */
 export function effAbilities(c) {
-  const base = c?.abilities || {}, v = raceView(c), out = {};
-  for (const k of ABK) out[k] = Math.max(1, Math.min(30, (Number(base[k]) || 10) + (v?.asi[k] || 0)));
+  const base = c?.abilities || {}, v = raceView(c), ft = featTotals(c), out = {};
+  for (const k of ABK) {
+    let n = Math.max(1, Math.min(30, (Number(base[k]) || 10) + (v?.asi[k] || 0)));
+    if (ft.asi[k]) n = Math.max(n, Math.min(20, n + ft.asi[k]));   // feats and ability score improvements stop at 20
+    if (ft.asiEpic[k]) n = Math.min(30, n + ft.asiEpic[k]);           // epic boons go up to 30
+    out[k] = n;
+  }
   return out;
 }
 /* Skill proficiency levels (0, 1, 2) including what the race grants. */
 export function effSkills(c) {
-  const out = { ...(c?.skills || {}) }, v = raceView(c);
+  const out = { ...(c?.skills || {}) }, v = raceView(c), ft = featTotals(c);
   if (v) for (const k of Object.keys(v.skills)) out[k] = Math.max(out[k] || 0, v.skills[k]);
+  if (ft.allSkills) for (const k of SK) out[k] = Math.max(out[k] || 0, 1);
+  for (const k of Object.keys(ft.skills)) out[k] = Math.max(out[k] || 0, 1);
+  for (const k of Object.keys(ft.skillUp)) out[k] = (out[k] || 0) >= 1 ? 2 : 1;   // Keen Mind, Observant (2024)
+  for (const k of Object.keys(ft.expert)) out[k] = 2;
   return out;
 }
+/* Skill proficiencies that come from the race or feats, not from the player's own marks. */
+export const grantedSkills = (c) => effSkills({ ...c, skills: {} });
 /* Skills the race grants (so the sheet can mark them). */
 export const raceSkills = (c) => raceView(c)?.skills || {};
 

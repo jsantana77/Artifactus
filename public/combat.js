@@ -1,3 +1,5 @@
+import { featTotals, effSaves, featById } from "./feats.js";
+import { initiativeOf, passiveOf } from "./subeffects.js";
 import { gearAttack, gearEffects } from "./gear.js";
 import { subclassEffects } from "./subeffects.js";
 import { subclassFeatures } from "./subfeatures.js";
@@ -22,6 +24,8 @@ export function pcStats(sheet) {
   if (!sheet) return null;
   const c = charOf(JSON.parse(JSON.stringify(sheet)));   // a copy: charOf fills in anything missing
   const gearAtks = (c.gear || []).filter((g) => g.kind === "weapon").map((g) => gearAttack(c, g)), fx = gearEffects(c);   // (before the copy's scores change below)
+  const initTot = initiativeOf(c), passTot = passiveOf(c), ftS = featTotals(c);
+  c.saves = effSaves(c);
   c.abilities = effAbilities(c);   // (the copy gets the real scores: typed ones plus the race's, and the race's skills)
   c.skills = effSkills(c);
   const P = profBonus(c.info.level);
@@ -32,9 +36,9 @@ export function pcStats(sheet) {
   const cls = [c.info.class, String(c.info.subclass || "").trim() ? `(${String(c.info.subclass).trim()})` : ""].filter((x) => String(x).trim()).join(" ");
   const who = [c.info.level ? `Level ${c.info.level}` : "", c.info.race, cls].filter((x) => String(x).trim()).join(" ");
   return {
-    c, P, who, slots, gearAtks, fx, ...subLine(c), ac: fx.ac ? (Number(c.combat.ac) || 0) + fx.ac : c.combat.ac, speed: c.combat.speed,
-    init: mod(c.abilities.dex) + (Number(c.combat.initMisc) || 0),
-    passive: 10 + mod(c.abilities.wis) + P * (c.skills.perception || 0),
+    c, P, who, slots, gearAtks, fx, ...subLine(c), ac: fx.ac ? (Number(c.combat.ac) || 0) + fx.ac : c.combat.ac, speed: ftS.speed ? `${c.combat.speed} +${ftS.speed} ft` : c.combat.speed,
+    init: initTot,
+    passive: passTot,
     dc: c.cast ? 8 + P + mod(c.abilities[c.cast]) + fx.spellDc : null,
     atk: c.cast ? P + mod(c.abilities[c.cast]) + fx.spellAtk : null,
     saves: ABIL.filter(([k]) => c.saves[k]).map(([k]) => `${k.toUpperCase()} ${sg(save(k))}`),
@@ -79,8 +83,8 @@ export function pcCardHTML(e, sheet, opts = {}) {
   return `<article class="statcard pc">
     <p class="sc-sub">${esc(st.who || "Player character")}${String(c.info.player).trim() ? ` · played by ${esc(c.info.player)}` : ""}</p>
     <hr>
-    ${opts.hpLine && e && (e.hp != null || e.maxHp != null) ? line("Hit Points", `${e.hp ?? "?"} / ${e.maxHp ?? "?"}`) : ""}${line("Armor Class", st.fx?.ac ? `${st.ac} (with ${st.fx.acFrom})` : c.combat.ac)}${line("Speed", c.combat.speed)}${line("Initiative", sg(st.init))}${line("Proficiency", sg(P))}${line("Passive Perception", st.passive)}
-    ${Number(c.combat.tempHp) > 0 ? line("Temporary HP", c.combat.tempHp) : ""}${raceBrief(c) ? line("Race", raceBrief(c)) : ""}${st.subGot ? line(st.subName, st.subGot) : ""}
+    ${opts.hpLine && e && (e.hp != null || e.maxHp != null) ? line("Hit Points", `${e.hp ?? "?"} / ${e.maxHp ?? "?"}`) : ""}${line("Armor Class", st.fx?.ac ? `${st.ac} (with ${st.fx.acFrom})` : c.combat.ac)}${line("Speed", st.speed)}${line("Initiative", sg(st.init))}${line("Proficiency", sg(P))}${line("Passive Perception", st.passive)}
+    ${Number(c.combat.tempHp) > 0 ? line("Temporary HP", c.combat.tempHp) : ""}${raceBrief(c) ? line("Race", raceBrief(c)) : ""}${st.subGot ? line(st.subName, st.subGot) : ""}${(c.feats || []).length ? line("Feats", c.feats.map((i) => featById(i.fid)?.name).filter(Boolean).join(", ")) : ""}
     <hr>
     <div class="sc-abil">${ABIL.map(([k]) => `<div><b>${k.toUpperCase()}</b><span>${c.abilities[k]} (${sg(mod(c.abilities[k]))})</span></div>`).join("")}</div>
     <hr>

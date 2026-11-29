@@ -1,6 +1,8 @@
 /* The subclass features that change numbers the app already works out (marked * in subfeatures.js). Nothing here touches a page,
    so the server uses it too. Everything else a subclass gives is listed on the sheet for the player to apply. */
 import { classNamed, subclassNamed } from "./subclasses.js";
+import { effAbilities, effSkills } from "./races.js";
+import { featTotals } from "./feats.js";
 
 const ABIL = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
 
@@ -37,4 +39,16 @@ export function subclassEffectText(fx) {
   if (fx.intMagicWeapons) out.push("Intelligence for magic weapon attacks when it's better");
   if (fx.thirdCaster) out.push("Third-caster spell slots when leveling up");
   return out;
+}
+
+/* Initiative and passive Perception with everything counted: scores with race and feats, subclass features, and feats. */
+const m = (s) => Math.floor(((Number(s) || 10) - 10) / 2);
+const profOf = (c) => 2 + Math.floor((Math.max(1, Math.min(20, Number(c?.info?.level) || 1)) - 1) / 4);
+export function initiativeOf(c) {
+  const ab = effAbilities(c), sx = subclassEffects(c), ft = featTotals(c), P = profOf(c);
+  return m(ab.dex) + (Number(c?.combat?.initMisc) || 0) + (sx.initAbil ? m(ab[sx.initAbil]) : 0) + (sx.initProf ? P : 0) + (sx.halfProf ? Math.ceil(P / 2) : 0) + ft.init + (ft.initProf ? P : 0);
+}
+export function passiveOf(c) {
+  const ab = effAbilities(c);
+  return 10 + m(ab.wis) + profOf(c) * (effSkills(c).perception || 0) + featTotals(c).passive;
 }

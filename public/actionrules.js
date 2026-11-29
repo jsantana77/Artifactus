@@ -1,3 +1,4 @@
+import { effSaves } from "./feats.js";
 import { gearEffects } from "./gear.js";
 import { effAbilities } from "./races.js";
 /* The rules for using an attack or a spell on one or more targets: what kind of spell it is, how its damage scales, whether an attack
@@ -171,7 +172,8 @@ export function pcFromSheet(sheet) {
   const level = Math.min(20, Math.max(1, Number(c.info?.level) || 1));
   const prof = profBonus(level);
   const save = {};
-  for (const k of ABIL) save[k] = modOf(ab[k]) + (c.saves?.[k] ? prof : 0);
+  const sv = effSaves(c);   // (with Resilient's)
+  for (const k of ABIL) save[k] = modOf(ab[k]) + (sv[k] ? prof : 0);
   const cast = ABIL.includes(c.cast) ? c.cast : "";
   const fx = gearEffects(c);   // an equipped shield and magic focus
   return { level, prof, ac: Number.isFinite(Number(c.combat?.ac)) && c.combat?.ac !== "" ? Number(c.combat.ac) + fx.ac : null, save,

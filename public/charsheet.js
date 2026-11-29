@@ -1,8 +1,10 @@
+import { FEATS, FEAT_GROUPS, featById, featApplied, featTotals, effSaves, addFeat, removeFeat, setFeatPick } from "./feats.js";
+import { initiativeOf, passiveOf } from "./subeffects.js";
 import { subclassEffects, subclassEffectText } from "./subeffects.js";
 import { subclassFeatures } from "./subfeatures.js";
 import { gearAttack, gearEffects, gearSummary, MASTERY } from "./gear.js";
 import { openGearBuilder } from "./gearui.js";
-import { RACES, RACE_GROUPS, ABK, ABIL_NAMES, SKILL_NAMES, raceView, effAbilities, effSkills, raceSkills, asiText, applyRace, setPick } from "./races.js";
+import { RACES, RACE_GROUPS, ABK, ABIL_NAMES, SKILL_NAMES, raceView, effAbilities, effSkills, raceSkills, grantedSkills, asiText, applyRace, setPick } from "./races.js";
 import { CLASS_LIST, SUBCLASSES, classNamed, subclassNamed } from "./subclasses.js";
 import { esc, uid } from "./common.js";
 import { rand, rollExpr, describe } from "./dice.js";
@@ -25,6 +27,7 @@ export const blankChar = () => ({
   info: { class: "", subclass: "", race: "", background: "", alignment: "", player: "", xp: "", level: 1 },
   race: { id: "", picks: {}, custom: {} },
   gear: [],
+  feats: [],
   abilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
   saves: { str: false, dex: false, con: false, int: false, wis: false, cha: false },
   skills: {},
@@ -65,13 +68,13 @@ function calcNum(key, c) {
   switch (type) {
     case "prof": return P;
     case "mod": return mod(ab[k]);
-    case "save": return mod(ab[k]) + (c.saves[k] ? P : 0);
+    case "save": return mod(ab[k]) + (effSaves(c)[k] ? P : 0);
     case "skill": {
       const s = SKILLS.find((x) => x[0] === k);
       return mod(ab[s[2]]) + P * (sk[k] || 0) + (sx.halfProf && !(sk[k] || 0) && ["str", "dex", "con"].includes(s[2]) ? Math.ceil(P / 2) : 0);
     }
-    case "init": return mod(ab.dex) + c.combat.initMisc + (sx.initAbil ? mod(ab[sx.initAbil]) : 0) + (sx.initProf ? P : 0) + (sx.halfProf ? Math.ceil(P / 2) : 0);
-    case "passive": return 10 + mod(ab.wis) + P * (sk.perception || 0);
+    case "init": return initiativeOf(c);
+    case "passive": return passiveOf(c);
     case "dc": return c.cast ? 8 + P + mod(ab[c.cast]) + fx.spellDc : null;
     case "atk": return c.cast ? P + mod(ab[c.cast]) + fx.spellAtk : null;
     default: return null;
@@ -158,6 +161,29 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
       return Array.from({ length: ch.count }, (_, i) => `<label class="cf"><span>${esc(ch.label)}${ch.count > 1 ? ` (${i + 1})` : ""}</span><select data-rc="${ch.key}:${i}"><option value="">Choose…</option>${list.map(([k, n]) => `<option value="${k}" ${cur[i] === k ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`).join("");
     }).join("");
   };
+  /* Feats: add them from the list; their choices appear under each one, and what they change is worked out from them. */
+  const featsBox = (c) => {
+    const list = c.feats || [], level = Math.max(1, Math.min(20, Number(c.info.level) || 1));
+    const rows = list.map((inst) => {
+      const f = featById(inst.fid);
+      if (!f) return "";
+      const picks = inst.picks || {}, applied = featApplied(c, inst);
+      const choices = f.choices.map((ch) => {
+        if (ch.kind === "opt") return `<label class="cf"><span>${esc(ch.label)}</span><select data-fc="${inst.id}:${ch.key}:0"><option value="">Choose…</option>${ch.options.map((o) => `<option value="${o.id}" ${picks[ch.key] === o.id ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select></label>`;
+        const cur = [].concat(picks[ch.key] || []);
+        const opts = ch.kind === "abil" ? ch.from.map((k) => [k, ABIL_NAMES[k]]) : (ch.from || Object.keys(SKILL_NAMES)).map((k) => [k, SKILL_NAMES[k]]);
+        return Array.from({ length: ch.count }, (_, i) => `<label class="cf"><span>${esc(ch.label)}${ch.count > 1 ? ` (${i + 1})` : ""}</span><select data-fc="${inst.id}:${ch.key}:${i}"><option value="">Choose…</option>${opts.map(([k, n]) => `<option value="${k}" ${cur[i] === k ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`).join("");
+      }).join("");
+      const hpAdd = f.hpfix || f.hp * level;
+      return `<div class="featrow" data-fi="${inst.id}"><div class="gname"><b>${esc(f.name)}</b><small>${esc(f.groupLabel)}</small></div><p class="hint">${esc(f.text)}</p>
+        ${choices ? `<div class="cgrid">${choices}</div>` : ""}${applied.length ? `<p class="rline"><b>Applied:</b> ${esc(applied.join("; "))}</p>` : ""}
+        <div class="atkbtns">${hpAdd ? `<button class="btn small" type="button" data-act="fhp" data-n="${hpAdd}" title="Do this once, when you take the feat">Add +${hpAdd} to maximum hit points</button>` : ""}<button class="btn small ghost" type="button" data-act="fdel">Remove</button></div></div>`;
+    }).join("");
+    const opts = FEAT_GROUPS.map((g) => `<optgroup label="${esc(g.label)}">${FEATS.filter((f) => f.group === g.id).map((f) => `<option value="${f.id}" ${!f.repeat && list.some((i) => i.fid === f.id) ? "disabled" : ""}>${esc(f.name)}</option>`).join("")}</optgroup>`).join("");
+    return section("feats", `Feats${list.length ? ` (${list.length})` : ""}`, `<div class="featlist">${rows || '<p class="hint">No feats yet.</p>'}</div>
+      <label class="cf featadd"><span>Add a feat</span><select data-featadd><option value="">Choose a feat…</option>${opts}</select></label>
+      <p class="hint">Short summaries, not the book's wording. What a feat changes in numbers is applied for you; the rest is yours to use.</p>`);
+  };
   /* What the subclass gives, level by level: features not reached yet are shown dimmed, and the ones that change numbers are applied. */
   const subBox = (c) => {
     const sx = subclassEffects(c);
@@ -231,7 +257,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     const combat = `${hpHTML()}
       <div class="cgrid">
         ${number("Armor class", "combat.ac", cb.ac, 0, 40).replace("</label>", '<small class="acb" data-acb></small></label>')}
-        ${text("Speed", "combat.speed", cb.speed, 'maxlength="30"')}
+        ${text("Speed", "combat.speed", cb.speed, 'maxlength="30"').replace("</label>", '<small class="acb" data-spb></small></label>')}
         ${number("Initiative bonus", "combat.initMisc", cb.initMisc, -10, 20)}
         ${number("Temp HP", "combat.tempHp", cb.tempHp, 0, 999)}
         ${text("Hit dice", "combat.hitDice", cb.hitDice, 'maxlength="30" placeholder="e.g. 3d8"')}
@@ -252,16 +278,16 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
       <div class="abil">
         <label class="cf"><span>${name}</span>
           <input type="number" inputmode="numeric" data-p="abilities.${k}" data-t="num" data-min="1" data-max="30" value="${c.abilities[k]}"></label>
-        ${rv ? `<div class="abrace" data-abrace="${k}"></div>` : ""}
+        ${rv || (c.feats || []).length ? `<div class="abrace" data-abrace="${k}"></div>` : ""}
         <div class="amod">${rollBtn("mod:" + k, name + " check")}</div>
         <div class="saverow"><label class="check"><input type="checkbox" data-p="saves.${k}" data-t="bool" ${c.saves[k] ? "checked" : ""}> Save</label>${rollBtn("save:" + k, name + " save")}</div>
       </div>`).join("")}</div>`;
 
-    const skEff = effSkills(c), skRace = raceSkills(c);
+    const skEff = effSkills(c), skRace = grantedSkills(c);
     const skills = `<div class="skills">${SKILLS.map(([k, name, ab]) => {
       const lv = skEff[k] || 0, fromRace = !!skRace[k] && (c.skills[k] || 0) < skRace[k];
       return `<div class="skill">
-        <button type="button" class="pipbtn ${fromRace ? "fromrace" : ""}" data-act="skill" data-k="${k}" ${fromRace ? 'title="Proficient from your race"' : ""} aria-label="${name}: ${PROF_LABEL[lv]}${fromRace ? " (from your race)" : ""}. Tap to change">${PROF_MARK[lv]}</button>
+        <button type="button" class="pipbtn ${fromRace ? "fromrace" : ""}" data-act="skill" data-k="${k}" ${fromRace ? 'title="Proficient from your race or a feat"' : ""} aria-label="${name}: ${PROF_LABEL[lv]}${fromRace ? " (from your race)" : ""}. Tap to change">${PROF_MARK[lv]}</button>
         <span class="sk">${name} <small>${ab.toUpperCase()}</small></span>${rollBtn("skill:" + k, name)}
       </div>`;
     }).join("")}</div><p class="hint">Tap a bonus to roll it. Tap the circle to cycle: not proficient, proficient, expertise.</p>`;
@@ -323,6 +349,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
       ${section("basics", "Basics", basics)}
       ${rv ? section("race", "Racial traits", raceBox(c, rv)) : ""}
       ${subBox(c)}
+      ${featsBox(c)}
       ${section("combat", "Hit points and combat", combat)}
       ${section("abilities", "Abilities and saving throws", abilities)}
       ${section("skills", "Skills", skills)}
@@ -337,14 +364,19 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
   function updateDerived() {
     const c = charOf(store.view);
     const rvNow = raceView(c), eff = effAbilities(c), gfx = gearEffects(c);
-    const sxNow = subclassEffects(c);
+    const sxNow = subclassEffects(c), ftNow = featTotals(c);
+    root.querySelectorAll("[data-spb]").forEach((el) => {
+      const base = parseInt(String(c.combat.speed || "").match(/\d+/)?.[0] || "", 10);
+      el.innerHTML = ftNow.speed ? `+${ftNow.speed} ft ${esc(ftNow.speedFrom.join(", "))}${Number.isFinite(base) ? ` <b>= ${base + ftNow.speed} ft</b>` : ""}` : "";
+    });
     root.querySelectorAll("[data-acb]").forEach((el) => {
       el.innerHTML = [gfx.ac ? `+${gfx.ac} ${esc(gfx.acFrom)} <b>= ${(Number(c.combat.ac) || 0) + gfx.ac}</b>` : "",
         sxNow.unarmored ? `Without armor: <b>${13 + mod(eff.dex)}</b> (Draconic Resilience)` : ""].filter(Boolean).join("<br>");
     });
     root.querySelectorAll("[data-abrace]").forEach((el) => {
-      const k = el.dataset.abrace, b = rvNow?.asi[k] || 0;
-      el.innerHTML = b ? `<small>${b > 0 ? "+" : "−"}${Math.abs(b)} race</small> <b>= ${eff[k]}</b>` : "";
+      const k = el.dataset.abrace, base = Number(c.abilities[k]) || 10, rb = rvNow?.asi[k] || 0, fb = eff[k] - Math.max(1, Math.min(30, base + rb));
+      const bits = [rb ? `${rb > 0 ? "+" : "−"}${Math.abs(rb)} race` : "", fb ? `${fb > 0 ? "+" : "−"}${Math.abs(fb)} feats` : ""].filter(Boolean);
+      el.innerHTML = bits.length ? `<small>${bits.join(" ")}</small> <b>= ${eff[k]}</b>` : "";
     });
     root.querySelectorAll("[data-calc]").forEach((el) => {
       el.textContent = calc(el.dataset.calc, c);
@@ -393,6 +425,21 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     const r = d20(m, how);
     how = "normal";
     announce({ label: label + tag, total: r.total, detail: r.detail, nat: r.nat, kind: key === "init" ? "initiative" : "check", key });
+  }
+
+  /* ----- feats: removing one (two taps), and adding Tough's or Fortitude's hit points once ----- */
+  function featAct(act, b) {
+    const fi = b.closest("[data-fi]")?.dataset.fi;
+    if (act === "fdel") {
+      if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Remove it?"; setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = "Remove"; } }, 3000); return; }
+      store.mutate((d) => removeFeat(charOf(d), fi), { key: "c:feats", delay: 150 });
+      return;
+    }
+    if (!hp) { tell("Your hit points are kept on your token here: ask your DM to add them."); return; }
+    const h = hp.get(), n = Number(b.dataset.n) || 0;
+    if (h.maxHp == null) { tell("Set your maximum hit points first (under Hit points), then add this."); return; }
+    b.disabled = true;
+    Promise.resolve(hp.set((h.hp ?? h.maxHp) + n, h.maxHp + n)).then((m) => { hpMsg = `Added ${n} to your maximum hit points.${m ? " " + m : ""}`; refresh(); });
   }
 
   /* ----- weapons from the gear list ----- */
@@ -487,6 +534,18 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
 
   const onEdit = (e) => {
     const el = e.target;
+    if (el.dataset.featadd !== undefined) {   // adding a feat
+      const v = el.value;
+      if (v) { store.mutate((d) => addFeat(charOf(d), v), { key: "c:feats", delay: 150 }); open.add("feats"); }
+      render(true);
+      return;
+    }
+    if (el.dataset.fc !== undefined) {        // a choice a feat asks for
+      const [fi, key, i] = el.dataset.fc.split(":");
+      store.mutate((d) => setFeatPick(charOf(d), fi, key, Number(i), el.value), { key: "c:fc:" + el.dataset.fc, delay: 150 });
+      render(true);
+      return;
+    }
     if (el.dataset.gequip !== undefined || el.dataset.gprof !== undefined || el.dataset.gabil !== undefined) {   // a weapon's or shield's own switches
       const gid = el.closest("[data-gid]").dataset.gid, field = el.dataset.gequip !== undefined ? "equipped" : el.dataset.gprof !== undefined ? "prof" : "abil";
       const v = field === "abil" ? el.value : el.checked;
@@ -551,6 +610,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     const b = e.target.closest("[data-act]");
     if (!b) return;
     const act = b.dataset.act;
+    if (act === "fdel" || act === "fhp") { featAct(act, b); return; }
     if (act === "gatk" || act === "gdmg" || act === "guse" || act === "gedit" || act === "gadd") { gearAct(act, b.closest("[data-gid]")?.dataset.gid); return; }
     if (act === "rollatk" || act === "rolldmg") { (act === "rollatk" ? rollAttack : rollDamage)(b.closest("[data-id]").dataset.id); return; }
     if (act === "useatk") { const a = charOf(store.view).attacks.find((x) => x.id === b.closest("[data-id]").dataset.id); if (a) onUse(a); return; }
@@ -558,7 +618,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     if (act === "skill") {
       const k = b.dataset.k;
       store.mutate((d) => {
-        const ch = charOf(d), s = ch.skills, r = raceSkills(ch)[k] || 0;
+        const ch = charOf(d), s = ch.skills, r = grantedSkills(ch)[k] || 0;
         s[k] = r ? ((s[k] || 0) >= 2 ? 0 : 2) : ((s[k] || 0) + 1) % 3;   // a skill the race gives goes straight to expertise, then back
         if (!s[k]) delete s[k];
       });

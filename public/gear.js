@@ -1,3 +1,4 @@
+import { featTotals } from "./feats.js";
 import { subclassEffects } from "./subeffects.js";
 /* Weapons, shields and spellcasting foci: the standard weapon table, cleaning what is saved, and working out what a piece of gear
    does for a character (attack bonus and damage from their real scores, AC from a shield, spell bonuses from a magic focus).
@@ -141,7 +142,7 @@ export function gearAttack(c, g) {
     abil = can.reduce((best, k) => (modOf(ab[k]) > modOf(ab[best]) ? k : best), abil);
   }
   const m = modOf(ab[abil]), magic = Number(g.magic) || 0;
-  const bonus = m + (g.prof !== false ? P : 0) + magic + (Number(g.atkMisc) || 0);
+  const bonus = m + (g.prof !== false ? P : 0) + magic + (Number(g.atkMisc) || 0) + (w.type === "ranged" && featTotals(c).archery ? 2 : 0);   // (the Archery fighting style)
   const db = m + magic + (Number(g.dmgMisc) || 0);
   const parts = [{ dice: withBonus(w.dice, db), type: w.dtype }, ...(g.extra || []).map((e) => ({ dice: e.dice, type: e.type }))];
   const damage = parts.map((p) => `${p.dice} ${p.type}`).join(" + ");          // what is rolled (and what the server reads)
