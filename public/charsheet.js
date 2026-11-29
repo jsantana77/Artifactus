@@ -1,3 +1,4 @@
+import { CLASS_FEATURES, classEffects, classEffectText, classResources, spend, rest, rageDamage, sneakDice, martialDie } from "./classfeatures.js";
 import { FEATS, FEAT_GROUPS, featById, featApplied, featTotals, effSaves, addFeat, removeFeat, setFeatPick } from "./feats.js";
 import { initiativeOf, passiveOf } from "./subeffects.js";
 import { subclassEffects, subclassEffectText } from "./subeffects.js";
@@ -28,6 +29,7 @@ export const blankChar = () => ({
   race: { id: "", picks: {}, custom: {} },
   gear: [],
   feats: [],
+  cls: { used: {}, raging: false },
   abilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
   saves: { str: false, dex: false, con: false, int: false, wis: false, cha: false },
   skills: {},
@@ -65,13 +67,14 @@ function calcNum(key, c) {
   const ab = effAbilities(c), sk = effSkills(c);   // the base scores plus the race
   const fx = gearEffects(c);                         // an equipped magic focus
   const sx = subclassEffects(c);                     // subclass features that change numbers
+  const cx = classEffects(c);                        // class features that change numbers
   switch (type) {
     case "prof": return P;
     case "mod": return mod(ab[k]);
-    case "save": return mod(ab[k]) + (effSaves(c)[k] ? P : 0);
+    case "save": return mod(ab[k]) + (effSaves(c)[k] ? P : 0) + (cx.auraProt ? Math.max(1, mod(ab.cha)) : 0);
     case "skill": {
       const s = SKILLS.find((x) => x[0] === k);
-      return mod(ab[s[2]]) + P * (sk[k] || 0) + (sx.halfProf && !(sk[k] || 0) && ["str", "dex", "con"].includes(s[2]) ? Math.ceil(P / 2) : 0);
+      return mod(ab[s[2]]) + P * (sk[k] || 0) + (!(sk[k] || 0) ? (sx.halfProf && ["str", "dex", "con"].includes(s[2]) ? Math.ceil(P / 2) : cx.jack ? Math.floor(P / 2) : 0) : 0);   // (Remarkable Athlete, Jack of All Trades)
     }
     case "init": return initiativeOf(c);
     case "passive": return passiveOf(c);
@@ -160,6 +163,31 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
       const list = ch.kind === "abil" ? ABK.filter((k) => !ch.not.includes(k)).map((k) => [k, ABIL_NAMES[k]]) : (ch.from || Object.keys(SKILL_NAMES)).map((k) => [k, SKILL_NAMES[k]]);
       return Array.from({ length: ch.count }, (_, i) => `<label class="cf"><span>${esc(ch.label)}${ch.count > 1 ? ` (${i + 1})` : ""}</span><select data-rc="${ch.key}:${i}"><option value="">Choose…</option>${list.map(([k, n]) => `<option value="${k}" ${cur[i] === k ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`).join("");
     }).join("");
+  };
+  /* Class features: what the class gives level by level, what it has left to spend, Rage, and rolls for the class's own dice. */
+  const classBox = (c) => {
+    const cx = classEffects(c), cls = cx.cls;
+    if (!cls) return "";
+    const lv = cx.level, ab = effAbilities(c), res = classResources(c, ab), applied = classEffectText(cx, ab);
+    const resRows = res.map((r) => (r.pool
+      ? `<div class="resrow" data-res="${r.key}"><b>${esc(r.label)}</b> <span><b>${r.max - r.used}</b> of ${r.max} left</span>
+          <input type="number" inputmode="numeric" min="1" max="${r.max}" value="${r.key === "hands" ? 5 : 1}" data-resamt aria-label="How many">
+          <button type="button" class="btn small" data-act="rspend">Spend</button><button type="button" class="btn small ghost" data-act="rback">Give back</button>
+          ${r.key === "hands" && hp ? '<button type="button" class="btn small" data-act="rheal" title="Spend that many to heal yourself">Heal yourself</button>' : ""}<small>back on a ${r.per} rest</small></div>`
+      : `<div class="resrow" data-res="${r.key}"><b>${esc(r.label)}</b> <span>${r.unlimited ? "unlimited" : `<b>${r.max - r.used}</b> of ${r.max} left`}</span>
+          <button type="button" class="btn small" data-act="ruse" ${!r.unlimited && r.used >= r.max ? "disabled" : ""}>Use one</button><button type="button" class="btn small ghost" data-act="rback" ${r.used ? "" : "disabled"}>Undo</button><small>back on a ${r.per} rest</small></div>`)).join("");
+    const acts = [];
+    if (cls === "Barbarian") acts.push(`<button type="button" class="btn ${cx.raging ? "primary" : ""}" data-act="rage" aria-pressed="${cx.raging}">${cx.raging ? "End rage" : "Rage!"}</button>`);
+    if (cls === "Fighter") acts.push(`<button type="button" class="btn" data-act="wind">Second Wind: roll 1d10 + ${lv} and heal</button>`);
+    if (cls === "Rogue") acts.push(`<button type="button" class="btn" data-act="sneak">Roll Sneak Attack (${sneakDice(lv)})</button>`);
+    if (cls === "Paladin" && lv >= 2) acts.push(`<label class="cf smitelv"><span>Slot level</span><select data-smitelv>${[1, 2, 3, 4, 5].map((n) => `<option value="${n}">${n}</option>`).join("")}</select></label><button type="button" class="btn" data-act="smite">Roll Divine Smite</button>`);
+    if (cls === "Monk") acts.push(`<span class="hint">Martial arts die: ${martialDie(lv)}</span>`);
+    const list = CLASS_FEATURES[cls] || [];
+    return section("clsfeat", `${esc(cls)} features`, `${applied.length ? `<p class="rline"><b>Applied for you:</b> ${esc(applied.join("; "))}.</p>` : ""}
+      ${acts.length ? `<div class="clsacts">${acts.join("")}</div>` : ""}
+      ${res.length ? `<div class="reslist">${resRows}</div><div class="atkbtns"><button type="button" class="btn small" data-act="srest">Short rest</button><button type="button" class="btn small" data-act="lrest" title="Everything comes back, and a rage ends">Long rest</button></div>` : ""}
+      <dl class="rtraits sfeat">${list.map(([l, n, t, auto]) => `<dt class="${l > lv ? "later" : ""}">Level ${l} · ${esc(n)}${auto ? ' <small class="auto">applied automatically</small>' : ""}${l > lv ? " <small>(not yet)</small>" : ""}</dt><dd class="${l > lv ? "later" : ""}">${esc(t)}</dd>`).join("")}</dl>
+      <p class="hint">Short summaries, not the book's wording.</p>`);
   };
   /* Feats: add them from the list; their choices appear under each one, and what they change is worked out from them. */
   const featsBox = (c) => {
@@ -349,6 +377,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
       ${rollbarHTML()}
       ${section("basics", "Basics", basics)}
       ${rv ? section("race", "Racial traits", raceBox(c, rv)) : ""}
+      ${classBox(c)}
       ${subBox(c)}
       ${featsBox(c)}
       ${section("combat", "Hit points and combat", combat)}
@@ -365,14 +394,16 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
   function updateDerived() {
     const c = charOf(store.view);
     const rvNow = raceView(c), eff = effAbilities(c), gfx = gearEffects(c);
-    const sxNow = subclassEffects(c), ftNow = featTotals(c);
+    const sxNow = subclassEffects(c), ftNow = featTotals(c), cxNow = classEffects(c);
     root.querySelectorAll("[data-spb]").forEach((el) => {
       const base = parseInt(String(c.combat.speed || "").match(/\d+/)?.[0] || "", 10);
-      el.innerHTML = ftNow.speed ? `+${ftNow.speed} ft ${esc(ftNow.speedFrom.join(", "))}${Number.isFinite(base) ? ` <b>= ${base + ftNow.speed} ft</b>` : ""}` : "";
+      const add = ftNow.speed + cxNow.speed, from = [...cxNow.speedFrom, ...ftNow.speedFrom];
+      el.innerHTML = add ? `+${add} ft ${esc(from.join(", "))}${Number.isFinite(base) ? ` <b>= ${base + add} ft</b>` : ""}` : "";
     });
     root.querySelectorAll("[data-acb]").forEach((el) => {
       el.innerHTML = [gfx.ac ? `+${gfx.ac} ${esc(gfx.acFrom)} <b>= ${(Number(c.combat.ac) || 0) + gfx.ac}</b>` : "",
-        sxNow.unarmored ? `Without armor: <b>${13 + mod(eff.dex)}</b> (Draconic Resilience)` : ""].filter(Boolean).join("<br>");
+        sxNow.unarmored ? `Without armor: <b>${13 + mod(eff.dex)}</b> (Draconic Resilience)` : "",
+        cxNow.unarmored ? `Without armor: <b>${10 + mod(eff.dex) + mod(eff[cxNow.unarmored])}</b> (Unarmored Defense)` : ""].filter(Boolean).join("<br>");
     });
     root.querySelectorAll("[data-abrace]").forEach((el) => {
       const k = el.dataset.abrace, base = Number(c.abilities[k]) || 10, rb = rvNow?.asi[k] || 0, fb = eff[k] - Math.max(1, Math.min(30, base + rb));
@@ -426,6 +457,48 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     const r = d20(m, how);
     how = "normal";
     announce({ label: label + tag, total: r.total, detail: r.detail, nat: r.nat, kind: key === "init" ? "initiative" : "check", key });
+  }
+
+  /* ----- class features: spending resources, resting, raging, and the class's own rolls ----- */
+  function classAct(act, b) {
+    const c = charOf(store.view), cx = classEffects(c), lv = cx.level, key = b.closest("[data-res]")?.dataset.res;
+    const res = classResources(c, effAbilities(c)), r = res.find((x) => x.key === key);
+    const amt = Math.max(1, Math.round(Number(b.closest("[data-res]")?.querySelector("[data-resamt]")?.value) || 1));
+    const mut = (fn) => store.mutate((d) => fn(charOf(d)), { key: "c:cls", delay: 150 });
+    const roll = (expr, label, kind = "damage") => { let res2; try { res2 = rollExpr(expr); } catch (err) { tell(err.message); return null; } announce({ label, total: res2.total, detail: describe(res2), nat: null, kind }); return res2; };
+    if (act === "ruse") { if (r && (r.unlimited || r.used < r.max)) mut((ch) => spend(ch, key, 1)); return; }
+    if (act === "rback") { if (r && r.used > 0) mut((ch) => spend(ch, key, -(r.pool ? Math.min(amt, r.used) : 1))); return; }
+    if (act === "rspend" || act === "rheal") {
+      if (!r) return;
+      if (amt > r.max - r.used) { tell(`Only ${r.max - r.used} left.`); return; }
+      mut((ch) => spend(ch, key, amt));
+      if (act === "rheal" && hp) { const h = hp.get(); if (h.maxHp != null) Promise.resolve(hp.set(Math.min(h.maxHp, (h.hp ?? 0) + amt), null)).then((m) => { hpMsg = `Lay on Hands: healed ${amt}.${m ? " " + m : ""}`; refresh(); }); }
+      return;
+    }
+    if (act === "rage") {
+      if (cx.raging) { mut((ch) => { ch.cls.raging = false; }); tell("Your rage ends."); return; }
+      const rr = res.find((x) => x.key === "rage");
+      if (!rr || (!rr.unlimited && rr.used >= rr.max)) { tell("No rages left until a long rest."); return; }
+      mut((ch) => { spend(ch, "rage", 1); ch.cls.raging = true; });
+      tell(`Raging! +${rageDamage(lv)} damage on Strength melee weapon attacks, half damage from bludgeoning, piercing and slashing, and advantage on Strength checks and saves.`);
+      return;
+    }
+    if (act === "srest" || act === "lrest") { mut((ch) => rest(ch, act === "lrest" ? "long" : "short")); tell(act === "lrest" ? "Long rest: everything is back." : "Short rest: short-rest uses are back."); return; }
+    if (act === "wind") {
+      const w = res.find((x) => x.key === "wind");
+      if (!w || w.used >= w.max) { tell("Second Wind is used until a short rest."); return; }
+      const got = roll(`1d10+${lv}`, "Second Wind", "heal");
+      if (!got) return;
+      mut((ch) => spend(ch, "wind", 1));
+      if (hp) { const h = hp.get(); if (h.maxHp != null) Promise.resolve(hp.set(Math.min(h.maxHp, (h.hp ?? 0) + got.total), null)).then((m) => { hpMsg = `Second Wind: healed ${got.total}.${m ? " " + m : ""}`; refresh(); }); }
+      return;
+    }
+    if (act === "sneak") { roll(sneakDice(lv), "Sneak Attack"); return; }
+    if (act === "smite") {
+      const s = Number(root.querySelector("[data-smitelv]")?.value) || 1;
+      roll(`${Math.min(5, 1 + s)}d8`, `Divine Smite (level ${s} slot)`);
+      tell("Remember to mark the spell slot under Spells. Against undead or a fiend, add 1d8.");
+    }
   }
 
   /* ----- feats: removing one (two taps), and adding Tough's or Fortitude's hit points once ----- */
@@ -612,6 +685,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     if (!b) return;
     const act = b.dataset.act;
     if (act === "fdel" || act === "fhp") { featAct(act, b); return; }
+    if (["ruse", "rback", "rspend", "rheal", "rage", "srest", "lrest", "wind", "sneak", "smite"].includes(act)) { classAct(act, b); return; }
     if (act === "gpower") {   // Sharpshooter's or Great Weapon Master's −5/+10, on or off for this weapon
       const gid = b.closest("[data-gid]")?.dataset.gid;
       store.mutate((d) => { const g = (charOf(d).gear || []).find((x) => x.id === gid); if (g) { if (g.power === false) delete g.power; else g.power = false; } }, { key: `g:${gid}:power`, delay: 150 });

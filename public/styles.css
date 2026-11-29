@@ -957,3 +957,12 @@ h4.gh small{color:var(--mute);font-weight:400}
   .pview.sbs:not(.split):has(>.sheet[hidden])>.mapwrap{grid-row:2/4}
   .pview.sbs:not(.split)>.dock{grid-column:1;grid-row:4}
 }
+
+/* class features */
+.clsacts{display:flex;gap:.5rem;flex-wrap:wrap;align-items:flex-end;margin:.4rem 0 .6rem}
+.clsacts .smitelv{width:7rem}
+.reslist{display:grid;gap:.4rem;margin:.4rem 0}
+.resrow{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;border:1px solid var(--line);border-radius:10px;padding:.35rem .6rem}
+.resrow>b{flex:1 1 10rem}
+.resrow small{color:var(--mute)}
+.resrow input{width:4.5rem}

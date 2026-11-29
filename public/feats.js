@@ -1,3 +1,4 @@
+import { classEffects } from "./classfeatures.js";
 /* Feats: the 2024 Player's Handbook (origin, general, fighting style, epic boons), the 2014 Player's Handbook, Tasha's, Xanathar's
    racial feats and Fizban's dragon gifts. Short summaries in plain words, not the books' text. Nothing here touches a page, and it
    imports nothing, so the server uses it too.
@@ -283,7 +284,11 @@ export function featTotals(c) {
   return out;
 }
 /* Saving throw proficiencies, including Resilient's. */
-export const effSaves = (c) => ({ ...(c?.saves || {}), ...featTotals(c).saves });
+export const effSaves = (c) => {
+  const cx = classEffects(c), out = { ...(c?.saves || {}), ...featTotals(c).saves, ...cx.saves };
+  if (cx.allSaves) for (const k of ABK) out[k] = true;   // Diamond Soul
+  return out;
+};
 
 /* What one feat is doing, in words, for the sheet. */
 export function featApplied(c, inst) {

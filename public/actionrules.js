@@ -1,3 +1,4 @@
+import { classEffects } from "./classfeatures.js";
 import { effSaves } from "./feats.js";
 import { gearEffects } from "./gear.js";
 import { effAbilities } from "./races.js";
@@ -172,11 +173,11 @@ export function pcFromSheet(sheet) {
   const level = Math.min(20, Math.max(1, Number(c.info?.level) || 1));
   const prof = profBonus(level);
   const save = {};
-  const sv = effSaves(c);   // (with Resilient's)
-  for (const k of ABIL) save[k] = modOf(ab[k]) + (sv[k] ? prof : 0);
+  const sv = effSaves(c), cx = classEffects(c);   // (with Resilient's, and a paladin's Aura of Protection)
+  for (const k of ABIL) save[k] = modOf(ab[k]) + (sv[k] ? prof : 0) + (cx.auraProt ? Math.max(1, modOf(ab.cha)) : 0);
   const cast = ABIL.includes(c.cast) ? c.cast : "";
   const fx = gearEffects(c);   // an equipped shield and magic focus
-  return { level, prof, ac: Number.isFinite(Number(c.combat?.ac)) && c.combat?.ac !== "" ? Number(c.combat.ac) + fx.ac : null, save,
+  return { level, prof, resist: cx.resist, ac: Number.isFinite(Number(c.combat?.ac)) && c.combat?.ac !== "" ? Number(c.combat.ac) + fx.ac : null, save,
     cast, spellMod: cast ? modOf(ab[cast]) : 0, spellDC: cast ? 8 + prof + modOf(ab[cast]) + fx.spellDc : null, spellAtk: cast ? prof + modOf(ab[cast]) + fx.spellAtk : null };
 }
 
@@ -196,7 +197,47 @@ const withBonus = (r, bonus) => ({ total: r.nat + bonus, nat: r.nat, detail: r.d
      targets: [{ id, name, ac, save: { str..cha: bonus } }]
      opts:    { rng, mode, slot, casterLevel }
    Returns { type, name, slot, shots, targets, dc, ability, notes } where every target ends with what it takes or regains. */
-export function resolveAction({ actor, action, targets, rng, mode = "normal", slot = null, casterLevel = 1 }) {
+/* Resistances and immunities: each target's damage is worked out again with resisted types halved and immune ones dropped
+   (after the half for a successful save). A target lists them as { resist: [types], immune: [types] }. */
+export function resolveAction(args) {
+  const out = resolveActionCore(args);
+  for (const tr of out.targets) {
+    const t = (args.targets || []).find((x) => x.id === tr.id);
+    const rs = new Set(t?.resist || []), im = new Set(t?.immune || []);
+    if ((!rs.size && !im.size) || !tr.dealt) continue;
+    const cut = (p, k = 1) => (im.has(p.type) ? 0 : rs.has(p.type) ? (p.total * k) / 2 : p.total * k);
+    let dealt = null;
+    if (out.type === "save" && out.damageRoll) {
+      const k = tr.dealt >= out.damageRoll.total ? 1 : tr.dealt > 0 ? 0.5 : 0;
+      dealt = Math.floor(out.damageRoll.parts.reduce((s, p) => s + cut(p, k), 0));
+    } else {
+      const shots = out.shots.filter((s) => s.target === tr.id && s.damage && s.outcome !== "unknown" && s.outcome !== "miss");
+      if (shots.length) dealt = shots.reduce((s, sh) => s + sh.damage.parts.reduce((a, p) => a + Math.floor(cut(p)), 0), 0);
+    }
+    if (dealt != null && dealt !== tr.dealt) { tr.dealt = dealt; tr.defended = im.size && dealt === 0 ? "immune" : "resisted"; }
+  }
+  return out;
+}
+/* "Resists: fire, cold; Immune: poison" (the monster library's wording) into lists. Resistance to "nonmagical" attacks is skipped:
+   whether a weapon is magic isn't known here. */
+export function parseDefenses(text) {
+  const out = { resist: [], immune: [] };
+  for (const seg of String(text || "").split(";")) {
+    const [label, rest = ""] = seg.split(":");
+    const key = /resist/i.test(label) ? "resist" : /^\s*immune/i.test(label) ? "immune" : "";
+    if (!key) continue;
+    const conditional = /nonmagical|silvered|adamantine/i.test(rest);   // "bludgeoning, piercing, and slashing from nonmagical attacks": those three depend on the weapon
+    for (const part of rest.split(/,|\band\b/)) {
+      const w = part.trim().toLowerCase();
+      if (!DAMAGE_WORDS.includes(w)) continue;
+      if (conditional && ["bludgeoning", "piercing", "slashing"].includes(w)) continue;
+      out[key].push(w);
+    }
+  }
+  return out;
+}
+const DAMAGE_WORDS = ["acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison", "psychic", "radiant", "slashing", "thunder"];
+function resolveActionCore({ actor, action, targets, rng, mode = "normal", slot = null, casterLevel = 1 }) {
   const out = { type: "other", name: action.name, actor: { id: actor.id, name: actor.name }, mode, slot, shots: [], targets: [], dc: null, ability: null, notes: [] };
   const tmap = new Map(targets.map((t) => [t.id, { id: t.id, name: t.name, ac: t.ac ?? null, outcome: "none", dealt: 0, healed: 0, save: null, hits: 0, shots: 0 }]));
   out.targets = [...tmap.values()];

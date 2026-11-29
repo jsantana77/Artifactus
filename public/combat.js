@@ -1,3 +1,4 @@
+import { classEffects } from "./classfeatures.js";
 import { featTotals, effSaves, featById } from "./feats.js";
 import { initiativeOf, passiveOf } from "./subeffects.js";
 import { gearAttack, gearEffects } from "./gear.js";
@@ -24,19 +25,19 @@ export function pcStats(sheet) {
   if (!sheet) return null;
   const c = charOf(JSON.parse(JSON.stringify(sheet)));   // a copy: charOf fills in anything missing
   const gearAtks = (c.gear || []).filter((g) => g.kind === "weapon").map((g) => gearAttack(c, g)), fx = gearEffects(c);   // (before the copy's scores change below)
-  const initTot = initiativeOf(c), passTot = passiveOf(c), ftS = featTotals(c);
+  const initTot = initiativeOf(c), passTot = passiveOf(c), ftS = featTotals(c), cxS = classEffects(c);
   c.saves = effSaves(c);
   c.abilities = effAbilities(c);   // (the copy gets the real scores: typed ones plus the race's, and the race's skills)
   c.skills = effSkills(c);
   const P = profBonus(c.info.level);
-  const save = (k) => mod(c.abilities[k]) + (c.saves[k] ? P : 0);
+  const save = (k) => mod(c.abilities[k]) + (c.saves[k] ? P : 0) + (cxS.auraProt ? Math.max(1, mod(c.abilities.cha)) : 0);
   const skill = (s) => mod(c.abilities[s[2]]) + P * (c.skills[s[0]] || 0);
   const slots = Object.keys(sheet.slots || {}).map(Number).filter((l) => sheet.slots[l]?.max > 0).sort((a, b) => a - b)
     .map((l) => ({ level: l, max: sheet.slots[l].max, left: Math.max(0, sheet.slots[l].max - (sheet.slots[l].used || 0)) }));
   const cls = [c.info.class, String(c.info.subclass || "").trim() ? `(${String(c.info.subclass).trim()})` : ""].filter((x) => String(x).trim()).join(" ");
   const who = [c.info.level ? `Level ${c.info.level}` : "", c.info.race, cls].filter((x) => String(x).trim()).join(" ");
   return {
-    c, P, who, slots, gearAtks, fx, ...subLine(c), ac: fx.ac ? (Number(c.combat.ac) || 0) + fx.ac : c.combat.ac, speed: ftS.speed ? `${c.combat.speed} +${ftS.speed} ft` : c.combat.speed,
+    c, P, who, slots, gearAtks, fx, ...subLine(c), ac: fx.ac ? (Number(c.combat.ac) || 0) + fx.ac : c.combat.ac, speed: ftS.speed + cxS.speed ? `${c.combat.speed} +${ftS.speed + cxS.speed} ft` : c.combat.speed, raging: cxS.raging ? cxS.rageDmg : 0,
     init: initTot,
     passive: passTot,
     dc: c.cast ? 8 + P + mod(c.abilities[c.cast]) + fx.spellDc : null,
@@ -84,7 +85,7 @@ export function pcCardHTML(e, sheet, opts = {}) {
     <p class="sc-sub">${esc(st.who || "Player character")}${String(c.info.player).trim() ? ` · played by ${esc(c.info.player)}` : ""}</p>
     <hr>
     ${opts.hpLine && e && (e.hp != null || e.maxHp != null) ? line("Hit Points", `${e.hp ?? "?"} / ${e.maxHp ?? "?"}`) : ""}${line("Armor Class", st.fx?.ac ? `${st.ac} (with ${st.fx.acFrom})` : c.combat.ac)}${line("Speed", st.speed)}${line("Initiative", sg(st.init))}${line("Proficiency", sg(P))}${line("Passive Perception", st.passive)}
-    ${Number(c.combat.tempHp) > 0 ? line("Temporary HP", c.combat.tempHp) : ""}${raceBrief(c) ? line("Race", raceBrief(c)) : ""}${st.subGot ? line(st.subName, st.subGot) : ""}${(c.feats || []).length ? line("Feats", c.feats.map((i) => featById(i.fid)?.name).filter(Boolean).join(", ")) : ""}
+    ${Number(c.combat.tempHp) > 0 ? line("Temporary HP", c.combat.tempHp) : ""}${st.raging ? line("Raging", `+${st.raging} damage; half damage from bludgeoning, piercing and slashing`) : ""}${raceBrief(c) ? line("Race", raceBrief(c)) : ""}${st.subGot ? line(st.subName, st.subGot) : ""}${(c.feats || []).length ? line("Feats", c.feats.map((i) => featById(i.fid)?.name).filter(Boolean).join(", ")) : ""}
     <hr>
     <div class="sc-abil">${ABIL.map(([k]) => `<div><b>${k.toUpperCase()}</b><span>${c.abilities[k]} (${sg(mod(c.abilities[k]))})</span></div>`).join("")}</div>
     <hr>

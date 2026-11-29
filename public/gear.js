@@ -1,3 +1,4 @@
+import { classEffects } from "./classfeatures.js";
 import { featTotals } from "./feats.js";
 import { subclassEffects } from "./subeffects.js";
 /* Weapons, shields and spellcasting foci: the standard weapon table, cleaning what is saved, and working out what a piece of gear
@@ -148,8 +149,9 @@ export function gearAttack(c, g) {
   const powerFeat = g.prof === false ? "" : ft.sharpshooter && w.type === "ranged" ? "Sharpshooter" : ft.gwm14 && w.type === "melee" && w.props.includes("heavy") ? "Great Weapon Master" : "";   // (only with a weapon they're proficient with)
   const powerOn = !!powerFeat && g.power !== false;
   const bonus = m + (g.prof !== false ? P : 0) + magic + (Number(g.atkMisc) || 0) + (w.type === "ranged" && ft.archery ? 2 : 0) + (powerOn ? -5 : 0);   // (the Archery fighting style)
-  const db = m + magic + (Number(g.dmgMisc) || 0) + (powerOn ? 10 : 0) + (ft.gwm24 && w.props.includes("heavy") ? P : 0);
-  const parts = [{ dice: withBonus(w.dice, db), type: w.dtype }, ...(g.extra || []).map((e) => ({ dice: e.dice, type: e.type }))];
+  const cx = classEffects(c);
+  const db = m + magic + (Number(g.dmgMisc) || 0) + (powerOn ? 10 : 0) + (ft.gwm24 && w.props.includes("heavy") ? P : 0) + (cx.raging && w.type === "melee" && abil === "str" ? cx.rageDmg : 0);   // (Rage)
+  const parts = [{ dice: withBonus(w.dice, db), type: w.dtype }, ...(g.extra || []).map((e) => ({ dice: e.dice, type: e.type })), ...(cx.smite && w.type === "melee" ? [{ dice: "1d8", type: "radiant" }] : [])];   // (Improved Divine Smite)
   const damage = parts.map((p) => `${p.dice} ${p.type}`).join(" + ");          // what is rolled (and what the server reads)
   const shown = parts.map((p) => `${showDice(p.dice)} ${p.type}`).join(" + ");  // what is shown
   const vers = w.props.includes("versatile") && w.vers ? `${withBonus(w.vers, db)} ${w.dtype} with two hands` : "";

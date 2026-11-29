@@ -3,6 +3,7 @@
 import { classNamed, subclassNamed } from "./subclasses.js";
 import { effAbilities, effSkills } from "./races.js";
 import { featTotals } from "./feats.js";
+import { classEffects } from "./classfeatures.js";
 
 const ABIL = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
 
@@ -46,7 +47,8 @@ const m = (s) => Math.floor(((Number(s) || 10) - 10) / 2);
 const profOf = (c) => 2 + Math.floor((Math.max(1, Math.min(20, Number(c?.info?.level) || 1)) - 1) / 4);
 export function initiativeOf(c) {
   const ab = effAbilities(c), sx = subclassEffects(c), ft = featTotals(c), P = profOf(c);
-  return m(ab.dex) + (Number(c?.combat?.initMisc) || 0) + (sx.initAbil ? m(ab[sx.initAbil]) : 0) + (sx.initProf ? P : 0) + (sx.halfProf ? Math.ceil(P / 2) : 0) + ft.init + (ft.initProf ? P : 0);
+  const jack = classEffects(c).jack && !sx.halfProf ? Math.floor(P / 2) : 0;   // Jack of All Trades (Remarkable Athlete's half, rounded up, is better)
+  return m(ab.dex) + (Number(c?.combat?.initMisc) || 0) + (sx.initAbil ? m(ab[sx.initAbil]) : 0) + (sx.initProf ? P : 0) + (sx.halfProf ? Math.ceil(P / 2) : 0) + jack + ft.init + (ft.initProf ? P : 0);
 }
 export function passiveOf(c) {
   const ab = effAbilities(c);

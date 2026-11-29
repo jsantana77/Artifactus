@@ -61,8 +61,9 @@ import { raceById } from "../../public/races.js";
 import { cleanGearList, gearAttack } from "../../public/gear.js";
 import { subclassEffects } from "../../public/subeffects.js";
 import { cleanFeats, featTotals } from "../../public/feats.js";
+import { classEffects, cleanCls } from "../../public/classfeatures.js";
 import { getStore } from "@netlify/blobs";
-import { classifySpell, resolveAction, summarize, pcFromSheet, parseBonus, parseDamageText, parseAc, parseSaveList, modOf } from "../../public/actionrules.js";
+import { parseDefenses, classifySpell, resolveAction, summarize, pcFromSheet, parseBonus, parseDamageText, parseAc, parseSaveList, modOf } from "../../public/actionrules.js";
 
 const reply = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -213,6 +214,7 @@ function cleanChar(c) {
     race: cleanRace(c.race),
     gear: cleanGearList(c.gear),
     feats: cleanFeats(c.feats),
+    cls: cleanCls(c.cls),
     info: {
       class: str(info.class, 40), subclass: str(info.subclass, 60), race: str(info.race, 40), background: str(info.background, 40),
       alignment: str(info.alignment, 40), player: str(info.player, 40), xp: str(info.xp, 20), level: num(info.level, 1, 20, 1),
@@ -1064,20 +1066,22 @@ export default async (req) => {
 
       const infoOf = async (e) => {
         let ac = e.ac !== undefined && e.ac !== null && e.ac !== "" && Number.isFinite(Number(e.ac)) ? Number(e.ac) : null;
-        const save = {};
+        const save = {}, defense = { resist: [], immune: [] };
         if (e.type === "pc") {
           const p = pcFromSheet(readSheet(await store.get(await sheetKeyFor(e.id), { type: "json" })));
           if (ac == null) ac = p.ac;
           Object.assign(save, p.save);
+          defense.resist = p.resist || [];   // (a raging barbarian)
         } else {
           const cr = creatureOf(e);
           if (cr) {
             if (ac == null) ac = parseAc(cr.ac);
             for (const k of ABIL) save[k] = modOf(cr.abilities?.[k]);
             Object.assign(save, parseSaveList(cr.saves));
+            Object.assign(defense, parseDefenses(cr.resist));   // (the stat block's resistances and immunities)
           }
         }
-        return { id: e.id, name: e.name, ac, save };
+        return { id: e.id, name: e.name, ac, save, ...defense };
       };
       const targets = [];
       for (const e of tEnts) targets.push(await infoOf(e));
@@ -1341,7 +1345,7 @@ export default async (req) => {
     const speedOf = async (e) => {
       if (Number.isFinite(e.speed)) return Math.max(0, Math.min(300, e.speed));
       const sheet = readSheet(await store.get(await sheetKeyFor(e.id), { type: "json" }));
-      return (parseSpeed(sheet?.char?.combat?.speed) ?? 30) + featTotals(sheet?.char).speed;   // (Mobile, Speedy and the like)
+      return (parseSpeed(sheet?.char?.combat?.speed) ?? 30) + featTotals(sheet?.char).speed + classEffects(sheet?.char).speed;   // (Mobile, Speedy, Fast Movement and the like)
     };
 
     // The player's phone asks this when they start tracing a move, so it can show how much movement is left.
