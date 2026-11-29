@@ -906,3 +906,7 @@ h4.gh small{color:var(--mute);font-weight:400}
 .gprev{background:var(--panel2);border-radius:8px;padding:.5rem .7rem;margin:.6rem 0}
 .igear{color:var(--brass)!important}
 .gfield .lbl{display:block;font-size:.9rem;margin-bottom:.2rem}
+
+/* subclass features */
+.sfeat dt.later,.sfeat dd.later{opacity:.5}
+.sfeat small.auto{color:var(--brass);font-weight:400}

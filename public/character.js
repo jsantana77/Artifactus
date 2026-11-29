@@ -1,6 +1,6 @@
 import { call, getAccount, clearAccount, esc } from "./common.js";
 import { SheetStore, mountBook, mountNotes } from "./sheet.js";
-import { mountChar } from "./charsheet.js";
+import { mountChar, charOf } from "./charsheet.js";
 import { Library } from "./library.js";
 
 const $ = (s) => document.querySelector(s);
@@ -22,7 +22,12 @@ const store = new SheetStore(null, id, { acct: acct.token }, `account/char/${id}
 const library = new Library("");   // no campaign here: only the spell list shipped with the app, if there is one
 library.load();
 
-mountChar($("#paneSheet"), store, { hp: null });
+/* There's no map token here, so hit points are kept on the sheet itself (a table's token takes them up when it has none). */
+const sheetHp = {
+  get() { const cb = charOf(store.view).combat; return { hp: cb.hp ?? null, maxHp: cb.maxHp ?? null, pending: false }; },
+  async set(hp, maxHp) { store.mutate((d) => { const cb = charOf(d).combat; cb.hp = hp; if (maxHp != null) cb.maxHp = maxHp; }); return " Saved."; },
+};
+mountChar($("#paneSheet"), store, { hp: sheetHp });
 mountBook($("#paneSpells"), store, { canEdit: true, library });
 mountNotes($("#paneNotes"), store, { canEdit: true });
 

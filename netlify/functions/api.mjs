@@ -58,6 +58,7 @@
 // works for tables the account owns. Player requests for a locked character carry the header x-player.
 import { raceById } from "../../public/races.js";
 import { cleanGearList, gearAttack } from "../../public/gear.js";
+import { subclassEffects } from "../../public/subeffects.js";
 import { getStore } from "@netlify/blobs";
 import { classifySpell, resolveAction, summarize, pcFromSheet, parseBonus, parseDamageText, parseAc, parseSaveList, modOf } from "../../public/actionrules.js";
 
@@ -218,6 +219,7 @@ function cleanChar(c) {
       ac: num(cb.ac, 0, 40, 10), speed: cb.speed === undefined ? "30 ft" : str(cb.speed, 30), initMisc: num(cb.initMisc, -10, 20, 0),
       hitDice: str(cb.hitDice, 30), deathS: num(cb.deathS, 0, 3, 0), deathF: num(cb.deathF, 0, 3, 0),
       inspiration: !!cb.inspiration, tempHp: num(cb.tempHp, 0, 999, 0),
+      hp: cb.hp == null || cb.hp === "" ? null : num(cb.hp, 0, 9999, 0), maxHp: cb.maxHp == null || cb.maxHp === "" ? null : num(cb.maxHp, 1, 9999, 1),
     },
     cast: ABIL.includes(c.cast) ? c.cast : "",
     attacks: (Array.isArray(c.attacks) ? c.attacks : []).slice(0, 12)
@@ -1006,6 +1008,7 @@ export default async (req) => {
             if (!Number.isFinite(bonus)) return fail(400, `Enter ${a.name || "the attack"}'s bonus on the sheet first, like +5.`);
             action = { type: "attack", name: a.name || "Attack", bonus, damage: parseDamageText(a.damage) };
           }
+          action.critMin = subclassEffects(sheet.char).critMin;
         } else if (b.kind === "spell") {
           const sp = sheet.spells.find((x) => x.id === cleanId(b.ref)) || sheet.spells.find((x) => x.name.toLowerCase() === String(b.ref || "").toLowerCase());
           if (!sp) return fail(400, "That spell isn't on the character sheet.");

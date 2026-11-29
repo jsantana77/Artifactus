@@ -1,3 +1,5 @@
+import { subclassEffects, subclassEffectText } from "./subeffects.js";
+import { subclassFeatures } from "./subfeatures.js";
 import { gearAttack, gearEffects, gearSummary, MASTERY } from "./gear.js";
 import { openGearBuilder } from "./gearui.js";
 import { RACES, RACE_GROUPS, ABK, ABIL_NAMES, SKILL_NAMES, raceView, effAbilities, effSkills, raceSkills, asiText, applyRace, setPick } from "./races.js";
@@ -26,7 +28,7 @@ export const blankChar = () => ({
   abilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
   saves: { str: false, dex: false, con: false, int: false, wis: false, cha: false },
   skills: {},
-  combat: { ac: 10, speed: "30 ft", initMisc: 0, hitDice: "", deathS: 0, deathF: 0, inspiration: false, tempHp: 0 },
+  combat: { ac: 10, speed: "30 ft", initMisc: 0, hitDice: "", deathS: 0, deathF: 0, inspiration: false, tempHp: 0, hp: null, maxHp: null },
   cast: "",
   attacks: [],
   text: { features: "", profs: "", traits: "", ideals: "", bonds: "", flaws: "", backstory: "" },
@@ -59,15 +61,16 @@ function calcNum(key, c) {
   const [type, k] = key.split(":");
   const ab = effAbilities(c), sk = effSkills(c);   // the base scores plus the race
   const fx = gearEffects(c);                         // an equipped magic focus
+  const sx = subclassEffects(c);                     // subclass features that change numbers
   switch (type) {
     case "prof": return P;
     case "mod": return mod(ab[k]);
     case "save": return mod(ab[k]) + (c.saves[k] ? P : 0);
     case "skill": {
       const s = SKILLS.find((x) => x[0] === k);
-      return mod(ab[s[2]]) + P * (sk[k] || 0);
+      return mod(ab[s[2]]) + P * (sk[k] || 0) + (sx.halfProf && !(sk[k] || 0) && ["str", "dex", "con"].includes(s[2]) ? Math.ceil(P / 2) : 0);
     }
-    case "init": return mod(ab.dex) + c.combat.initMisc;
+    case "init": return mod(ab.dex) + c.combat.initMisc + (sx.initAbil ? mod(ab[sx.initAbil]) : 0) + (sx.initProf ? P : 0) + (sx.halfProf ? Math.ceil(P / 2) : 0);
     case "passive": return 10 + mod(ab.wis) + P * (sk.perception || 0);
     case "dc": return c.cast ? 8 + P + mod(ab[c.cast]) + fx.spellDc : null;
     case "atk": return c.cast ? P + mod(ab[c.cast]) + fx.spellAtk : null;
@@ -154,6 +157,17 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
       const list = ch.kind === "abil" ? ABK.filter((k) => !ch.not.includes(k)).map((k) => [k, ABIL_NAMES[k]]) : (ch.from || Object.keys(SKILL_NAMES)).map((k) => [k, SKILL_NAMES[k]]);
       return Array.from({ length: ch.count }, (_, i) => `<label class="cf"><span>${esc(ch.label)}${ch.count > 1 ? ` (${i + 1})` : ""}</span><select data-rc="${ch.key}:${i}"><option value="">Choose…</option>${list.map(([k, n]) => `<option value="${k}" ${cur[i] === k ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`).join("");
     }).join("");
+  };
+  /* What the subclass gives, level by level: features not reached yet are shown dimmed, and the ones that change numbers are applied. */
+  const subBox = (c) => {
+    const sx = subclassEffects(c);
+    if (!sx.sub) return "";
+    const list = subclassFeatures(sx.cls, sx.sub), applied = subclassEffectText(sx);
+    const body = !list ? `<p class="hint">The features of ${esc(sx.sub)} aren't listed here (it's from Unearthed Arcana or another publisher). Add them under Features.</p>`
+      : `${applied.length ? `<p class="rline"><b>Applied for you:</b> ${esc(applied.join("; "))}.</p>` : ""}
+        <dl class="rtraits sfeat">${list.map(([lv, name, text, auto]) => `<dt class="${lv > sx.level ? "later" : ""}">Level ${lv} · ${esc(name)}${auto ? ' <small class="auto">applied automatically</small>' : ""}${lv > sx.level ? ' <small>(not yet)</small>' : ""}</dt><dd class="${lv > sx.level ? "later" : ""}">${esc(text)}</dd>`).join("")}</dl>
+        <p class="hint">Short summaries, not the book's wording.</p>`;
+    return section("subfeat", `${esc(sx.sub)} features`, body);
   };
   /* What the race gives: worked out from the race itself, so it is always right and can't go stale. */
   const raceBox = (c, v) => {
@@ -308,6 +322,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
       ${rollbarHTML()}
       ${section("basics", "Basics", basics)}
       ${rv ? section("race", "Racial traits", raceBox(c, rv)) : ""}
+      ${subBox(c)}
       ${section("combat", "Hit points and combat", combat)}
       ${section("abilities", "Abilities and saving throws", abilities)}
       ${section("skills", "Skills", skills)}
@@ -322,7 +337,11 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
   function updateDerived() {
     const c = charOf(store.view);
     const rvNow = raceView(c), eff = effAbilities(c), gfx = gearEffects(c);
-    root.querySelectorAll("[data-acb]").forEach((el) => { el.innerHTML = gfx.ac ? `+${gfx.ac} ${esc(gfx.acFrom)} <b>= ${(Number(c.combat.ac) || 0) + gfx.ac}</b>` : ""; });
+    const sxNow = subclassEffects(c);
+    root.querySelectorAll("[data-acb]").forEach((el) => {
+      el.innerHTML = [gfx.ac ? `+${gfx.ac} ${esc(gfx.acFrom)} <b>= ${(Number(c.combat.ac) || 0) + gfx.ac}</b>` : "",
+        sxNow.unarmored ? `Without armor: <b>${13 + mod(eff.dex)}</b> (Draconic Resilience)` : ""].filter(Boolean).join("<br>");
+    });
     root.querySelectorAll("[data-abrace]").forEach((el) => {
       const k = el.dataset.abrace, b = rvNow?.asi[k] || 0;
       el.innerHTML = b ? `<small>${b > 0 ? "+" : "−"}${Math.abs(b)} race</small> <b>= ${eff[k]}</b>` : "";
@@ -338,7 +357,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     const r = lastRoll;
     const body = !r ? '<small class="rhint">Tap a skill, saving throw or ability to roll it.</small>'
       : r.info ? `<small class="rnote">${esc(r.note)}</small>`
-      : `<span class="rl">${esc(r.label)}</span><b class="big ${r.nat === 20 ? "crit" : r.nat === 1 ? "fumble" : ""}">${r.total}</b><small>${esc(r.detail)}</small>${r.note ? `<small class="rnote">${esc(r.note)}</small>` : ""}`;
+      : `<span class="rl">${esc(r.label)}</span><b class="big ${r.nat === 20 || r.crit ? "crit" : r.nat === 1 ? "fumble" : ""}">${r.total}</b><small>${esc(r.detail)}</small>${r.note ? `<small class="rnote">${esc(r.note)}</small>` : ""}`;
     return `<div class="rollbar" data-rollbar role="status" aria-live="polite">
       <div class="rollres">${body}</div>
       <div class="seg mini rollmode" role="group" aria-label="Roll with">${[["dis", "Disadv."], ["normal", "Normal"], ["adv", "Adv."]].map(([k, l]) =>
@@ -377,6 +396,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
   }
 
   /* ----- weapons from the gear list ----- */
+  const critMin = () => subclassEffects(charOf(store.view)).critMin;   // 20, or 19 or 18 for a Champion
   const gearAtkFor = (gid) => { const c = charOf(store.view), g = (c.gear || []).find((x) => x.id === gid && x.kind === "weapon"); return g ? gearAttack(c, g) : null; };
   function gearAct(act, gid) {
     const doc = root.ownerDocument;
@@ -394,10 +414,10 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
       const r = d20(a.bonus, how);
       how = "normal";
       lastAtk = { id: gid, nat: r.nat };
-      announce({ label: `${a.name}${tagFor()}`, total: r.total, detail: r.detail, nat: r.nat, kind: "attack" });
+      announce({ label: `${a.name}${tagFor()}`, total: r.total, detail: `${r.detail}${r.nat >= critMin() && r.nat < 20 ? ` · critical hit on ${r.nat}` : ""}`, nat: r.nat, crit: r.nat >= critMin(), kind: "attack" });
       return;
     }
-    const crit = lastAtk && lastAtk.id === gid && lastAtk.nat === 20;   // a natural 20 on the last attack doubles every die
+    const crit = lastAtk && lastAtk.id === gid && lastAtk.nat >= critMin();   // a critical hit on the last attack doubles every die
     let total = 0;
     const bits = [];
     try {
@@ -421,7 +441,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     const r = d20(bonus, how);
     how = "normal";
     lastAtk = { id, nat: r.nat };
-    announce({ label: `${a.name || "Attack"}${tag}`, total: r.total, detail: r.detail, nat: r.nat, kind: "attack" });
+    announce({ label: `${a.name || "Attack"}${tag}`, total: r.total, detail: `${r.detail}${r.nat >= critMin() && r.nat < 20 ? ` · critical hit on ${r.nat}` : ""}`, nat: r.nat, crit: r.nat >= critMin(), kind: "attack" });
   }
 
   function rollDamage(id) {
@@ -429,7 +449,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     if (!a) return;
     const m = String(a.damage).match(/\d*d\d+(?:\s*[+-]\s*(?:\d*d\d+|\d+))*/i);
     if (!m) { tell(`Add damage like 1d8+3 to ${a.name || "this attack"} first.`); return; }
-    const crit = lastAtk && lastAtk.id === id && lastAtk.nat === 20;   // a natural 20 on the last attack doubles the dice
+    const crit = lastAtk && lastAtk.id === id && lastAtk.nat >= critMin();   // a critical hit on the last attack doubles the dice
     const expr = m[0].replace(/\s+/g, "").replace(/(\d*)d(\d+)/gi, (_, n, sides) => `${crit ? 2 * (parseInt(n) || 1) : parseInt(n) || 1}d${sides}`);
     let res;
     try { res = rollExpr(expr); } catch (err) { tell(err.message); return; }
@@ -501,6 +521,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
       }
       box.hidden = true;
       store.mutate((d) => { const ch = charOf(d); if (isClass) { ch.info.class = v; if (!subclassNamed(v, ch.info.subclass)) ch.info.subclass = ""; } else ch.info.subclass = v; }, { key: isClass ? "c:info.class" : "c:info.subclass", delay: 150 });
+      if (!isClass) { if (v) open.add("subfeat"); render(true); return; }   // (show what the subclass gives)
       if (isClass) {   // the Subclass list follows the class right away
         const tmp = document.createElement("div");
         tmp.innerHTML = subclassLabel(charOf(store.view).info);

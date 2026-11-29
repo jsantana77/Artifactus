@@ -1,3 +1,4 @@
+import { subclassEffects } from "./subeffects.js";
 /* Weapons, shields and spellcasting foci: the standard weapon table, cleaning what is saved, and working out what a piece of gear
    does for a character (attack bonus and damage from their real scores, AC from a shield, spell bonuses from a magic focus).
    Nothing here touches a page: the server uses the same file, so the numbers it rolls are the numbers the sheet shows.
@@ -132,7 +133,13 @@ const withBonus = (dice, b) => (b ? `${dice}${b > 0 ? "+" : "-"}${Math.abs(b)}` 
 export function gearAttack(c, g) {
   const w = weaponOf(g), ab = effAbilities(c), P = profOf(c?.info?.level);
   const finesse = w.props.includes("finesse");
-  const abil = g.abil || (w.type === "ranged" && !w.props.includes("thrown") ? "dex" : finesse ? (modOf(ab.dex) > modOf(ab.str) ? "dex" : "str") : w.type === "ranged" ? "dex" : "str");
+  let abil = g.abil || (w.type === "ranged" && !w.props.includes("thrown") ? "dex" : finesse ? (modOf(ab.dex) > modOf(ab.str) ? "dex" : "str") : w.type === "ranged" ? "dex" : "str");
+  if (!g.abil) {   // a Hexblade's one-handed weapons and a Battle Smith's magic weapons can use Charisma or Intelligence when it's better
+    const sx = subclassEffects(c), can = [abil];
+    if (sx.chaWeapons && !w.props.includes("twohanded")) can.push("cha");
+    if (sx.intMagicWeapons && (Number(g.magic) || 0) > 0) can.push("int");
+    abil = can.reduce((best, k) => (modOf(ab[k]) > modOf(ab[best]) ? k : best), abil);
+  }
   const m = modOf(ab[abil]), magic = Number(g.magic) || 0;
   const bonus = m + (g.prof !== false ? P : 0) + magic + (Number(g.atkMisc) || 0);
   const db = m + magic + (Number(g.dmgMisc) || 0);

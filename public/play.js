@@ -463,6 +463,7 @@ const hpOpts = {
   get() {
     const e = st?.ents.find((x) => x.id === me);
     let hp = e?.hp ?? null, maxHp = e?.maxHp ?? null;
+    if (hp == null && maxHp == null && store?.loaded) { const cb = charOf(store.view).combat; hp = cb.hp ?? null; maxHp = cb.maxHp ?? null; }   // (the token has none yet: the sheet's own)
     if (pendingHp) {
       const done = e && e.hp === pendingHp.hp && (pendingHp.maxHp == null || e.maxHp === pendingHp.maxHp);
       if (done || Date.now() - pendingHp.t > 12000) pendingHp = null;
@@ -471,7 +472,9 @@ const hpOpts = {
     return { hp, maxHp, pending: !!pendingHp };
   },
   async set(hp, maxHp) {
+    if (maxHp == null && store?.loaded && st?.ents.find((x) => x.id === me)?.maxHp == null) maxHp = charOf(store.view).combat.maxHp ?? null;   // (a token with no maximum yet takes the sheet's)
     pendingHp = { hp, maxHp, t: Date.now() };
+    store?.mutate((d) => { const cb = charOf(d).combat; cb.hp = hp; if (maxHp != null) cb.maxHp = maxHp; }, { key: "c:hp", delay: 400 });   // (the sheet keeps the same numbers)
     try {
       await call(`hp/${room}`, { method: "POST", body: { id: me, hp, maxHp }, ...auth() });
       return "Sent to your DM.";

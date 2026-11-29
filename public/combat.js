@@ -1,4 +1,8 @@
 import { gearAttack, gearEffects } from "./gear.js";
+import { subclassEffects } from "./subeffects.js";
+import { subclassFeatures } from "./subfeatures.js";
+/* The subclass features a character has reached, for the DM's card. */
+const subLine = (c) => { const sx = subclassEffects(c), list = sx.sub ? subclassFeatures(sx.cls, sx.sub) : null; return { subName: sx.sub, subGot: (list || []).filter(([lv]) => lv <= sx.level).map(([, n]) => n).join(", ") }; };
 import { effAbilities, effSkills, raceBrief } from "./races.js";
 import { esc, TYPES } from "./common.js";
 import { cardHTML } from "./creatures.js";
@@ -28,7 +32,7 @@ export function pcStats(sheet) {
   const cls = [c.info.class, String(c.info.subclass || "").trim() ? `(${String(c.info.subclass).trim()})` : ""].filter((x) => String(x).trim()).join(" ");
   const who = [c.info.level ? `Level ${c.info.level}` : "", c.info.race, cls].filter((x) => String(x).trim()).join(" ");
   return {
-    c, P, who, slots, gearAtks, fx, ac: fx.ac ? (Number(c.combat.ac) || 0) + fx.ac : c.combat.ac, speed: c.combat.speed,
+    c, P, who, slots, gearAtks, fx, ...subLine(c), ac: fx.ac ? (Number(c.combat.ac) || 0) + fx.ac : c.combat.ac, speed: c.combat.speed,
     init: mod(c.abilities.dex) + (Number(c.combat.initMisc) || 0),
     passive: 10 + mod(c.abilities.wis) + P * (c.skills.perception || 0),
     dc: c.cast ? 8 + P + mod(c.abilities[c.cast]) + fx.spellDc : null,
@@ -76,7 +80,7 @@ export function pcCardHTML(e, sheet, opts = {}) {
     <p class="sc-sub">${esc(st.who || "Player character")}${String(c.info.player).trim() ? ` · played by ${esc(c.info.player)}` : ""}</p>
     <hr>
     ${opts.hpLine && e && (e.hp != null || e.maxHp != null) ? line("Hit Points", `${e.hp ?? "?"} / ${e.maxHp ?? "?"}`) : ""}${line("Armor Class", st.fx?.ac ? `${st.ac} (with ${st.fx.acFrom})` : c.combat.ac)}${line("Speed", c.combat.speed)}${line("Initiative", sg(st.init))}${line("Proficiency", sg(P))}${line("Passive Perception", st.passive)}
-    ${Number(c.combat.tempHp) > 0 ? line("Temporary HP", c.combat.tempHp) : ""}${raceBrief(c) ? line("Race", raceBrief(c)) : ""}
+    ${Number(c.combat.tempHp) > 0 ? line("Temporary HP", c.combat.tempHp) : ""}${raceBrief(c) ? line("Race", raceBrief(c)) : ""}${st.subGot ? line(st.subName, st.subGot) : ""}
     <hr>
     <div class="sc-abil">${ABIL.map(([k]) => `<div><b>${k.toUpperCase()}</b><span>${c.abilities[k]} (${sg(mod(c.abilities[k]))})</span></div>`).join("")}</div>
     <hr>

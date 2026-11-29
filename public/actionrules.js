@@ -212,9 +212,10 @@ export function resolveAction({ actor, action, targets, rng, mode = "normal", sl
     out.type = "attack";
     for (const t of targets) {
       const tr = tmap.get(t.id), roll = withBonus(d20(rng, mode), hasRoll ? a.bonus : 0);
-      const hit = roll.nat === 20 || (roll.nat !== 1 && t.ac != null && roll.total >= t.ac);
-      const unknown = t.ac == null && roll.nat !== 20 && roll.nat !== 1;
-      const outcome = !hasRoll ? "none" : roll.nat === 20 ? "crit" : roll.nat === 1 ? "miss" : unknown ? "unknown" : hit ? "hit" : "miss";
+      const critHit = roll.nat >= (a.critMin || 20);   // (a Champion's weapon attacks crit on 19 or 18 too)
+      const hit = critHit || (roll.nat !== 1 && t.ac != null && roll.total >= t.ac);
+      const unknown = t.ac == null && !critHit && roll.nat !== 1;
+      const outcome = !hasRoll ? "none" : critHit ? "crit" : roll.nat === 1 ? "miss" : unknown ? "unknown" : hit ? "hit" : "miss";
       const shot = { target: t.id, roll, outcome, damage: null };
       if (outcome === "hit" || outcome === "crit" || outcome === "unknown" || !hasRoll) {
         const parts = (a.damage || []).filter((d) => parseDiceExpr(d.dice)).map((d) => ({ type: d.type, ...rollDice(d.dice, rng, { crit: outcome === "crit" }) }));

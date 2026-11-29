@@ -1,3 +1,4 @@
+import { subclassEffects } from "./subeffects.js";
 import { gearSummary, syncGearFromItems } from "./gear.js";
 import { openGearBuilder } from "./gearui.js";
 import { effAbilities, raceView } from "./races.js";
@@ -1373,13 +1374,17 @@ function renderParty() {
       mountBook(el.querySelector(".book"), store, { canEdit: true, library });
       // hit points live on the token, so the sheet's HP box reads and writes the token directly
       const charApi = mountChar(el.querySelector(".csheet"), store, { hp: {
-        get() { const t = ent(pid0); return { hp: t?.hp ?? null, maxHp: t?.maxHp ?? null, pending: false }; },
+        get() {   // the token's hit points; if it has none yet, the sheet's own
+          const t = ent(pid0), cb = charOf(store.view).combat;
+          return t?.hp == null && t?.maxHp == null ? { hp: cb.hp ?? null, maxHp: cb.maxHp ?? null, pending: false } : { hp: t?.hp ?? null, maxHp: t?.maxHp ?? null, pending: false };
+        },
         async set(hp, maxHp) {
           const t = ent(pid0);
           if (!t) return "That character isn't on the map any more.";
           t.hp = hp;
           if (maxHp != null) t.maxHp = maxHp;
           changed();
+          store.mutate((d) => { const cb = charOf(d).combat; cb.hp = hp; if (maxHp != null) cb.maxHp = maxHp; }, { key: "c:hp", delay: 400 });   // (the sheet keeps the same numbers)
           return "Saved.";
         },
       } });
@@ -1479,7 +1484,7 @@ async function levelUpDialog(pids) {
     if (!e || e.type !== "pc" || !o) continue;
     if (!o.store.loaded) await o.store.load().catch(() => {});
     const c = charOf(JSON.parse(JSON.stringify(o.store.view)));
-    rows.push({ pid, e, store: o.store, level: clamp(Number(c.info.level) || 1, 1, LEVEL_MAX), cls: [String(c.info.class || "").trim(), String(c.info.subclass || "").trim() ? `(${String(c.info.subclass).trim()})` : ""].filter(Boolean).join(" "), info: classInfo(c.info.class, c.info.subclass), con: mod(effAbilities(c).con) + (raceView(c)?.hp || 0), rhp: raceView(c)?.hp || 0, hd: c.combat.hitDice });
+    rows.push({ pid, e, store: o.store, level: clamp(Number(c.info.level) || 1, 1, LEVEL_MAX), cls: [String(c.info.class || "").trim(), String(c.info.subclass || "").trim() ? `(${String(c.info.subclass).trim()})` : ""].filter(Boolean).join(" "), info: classInfo(c.info.class, c.info.subclass), con: mod(effAbilities(c).con) + (raceView(c)?.hp || 0) + subclassEffects(c).hpPerLevel, rhp: (raceView(c)?.hp || 0) + subclassEffects(c).hpPerLevel, hd: c.combat.hitDice });
   }
   if (!rows.length) { toast("There are no player characters to level up."); return; }
   const sgn = (n) => (n >= 0 ? "+" : "−") + Math.abs(n);
@@ -1507,7 +1512,7 @@ async function levelUpDialog(pids) {
     const hpBox = fs.querySelector("[data-hp]");
     if (force || !fs.dataset.touched) hpBox.value = per && gained ? per * gained : 0;
     fs.querySelector("[data-hphint]").innerHTML = r.info
-      ? `${esc(r.info.name)} (d${r.info.die}): ${Math.floor(r.info.die / 2) + 1} on average ${sgn(r.con - r.rhp)} for Constitution${r.rhp ? ` and ${sgn(r.rhp)} from their race` : ""} is ${per} a level${gained > 1 ? `, for ${gained} levels` : ""}.
+      ? `${esc(r.info.name)} (d${r.info.die}): ${Math.floor(r.info.die / 2) + 1} on average ${sgn(r.con - r.rhp)} for Constitution${r.rhp ? ` and ${sgn(r.rhp)} from their race or subclass` : ""} is ${per} a level${gained > 1 ? `, for ${gained} levels` : ""}.
          ${r.info.multi ? "This looks like more than one class, so check it yourself. " : ""}<button type="button" class="btn small ghost" data-rollhp ${gained ? "" : "disabled"}>Roll the hit die instead</button>`
       : "I don't recognise this class, so type the hit points they gained.";
     const slots = gained || lv !== r.level ? slotsFor(r.info, lv) : null;
