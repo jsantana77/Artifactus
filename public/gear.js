@@ -1,0 +1,189 @@
+/* Weapons, shields and spellcasting foci: the standard weapon table, cleaning what is saved, and working out what a piece of gear
+   does for a character (attack bonus and damage from their real scores, AC from a shield, spell bonuses from a magic focus).
+   Nothing here touches a page: the server uses the same file, so the numbers it rolls are the numbers the sheet shows.
+
+   A piece of gear (on a character sheet in char.gear, or on a DM's inventory item as item.gear):
+   { id, from, kind: "weapon" | "shield" | "focus", base, name, magic 0-3, note,
+     weapon: dice, dtype, type "melee"|"ranged", props[], range, vers, mastery (homebrew only; standard weapons use the table),
+             extra [{ dice, type }], abil ("" = automatic), prof, atkMisc, dmgMisc,
+     shield and focus: equipped, focusDc (a magic focus's bonus also raises the spell save DC) }
+   `from` is the inventory item it came from, when the DM gave it. */
+import { effAbilities, ABK } from "./races.js";
+
+export const DTYPES = ["acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison", "psychic", "radiant", "slashing", "thunder"];
+export const PROPS = { ammunition: "Ammunition", finesse: "Finesse", heavy: "Heavy", light: "Light", loading: "Loading", reach: "Reach", thrown: "Thrown", twohanded: "Two-handed", versatile: "Versatile" };
+/* 2024 weapon mastery: a character needs the Weapon Mastery feature to use one. Short summaries in plain words. */
+export const MASTERY = {
+  cleave: ["Cleave", "Hit with a melee attack: make one more attack against a second creature within 5 ft of the first (once per turn; no ability modifier to that damage unless it's negative)."],
+  graze: ["Graze", "Miss: deal damage equal to your ability modifier, of the weapon's type."],
+  nick: ["Nick", "The extra attack from fighting with a light weapon in each hand is part of the Attack action, not a bonus action (once per turn)."],
+  push: ["Push", "Hit: push a Large or smaller creature up to 10 ft straight away from you."],
+  sap: ["Sap", "Hit: the target has disadvantage on its next attack roll before your next turn."],
+  slow: ["Slow", "Hit and deal damage: the target's speed drops by 10 ft until your next turn (doesn't stack)."],
+  topple: ["Topple", "Hit: the target makes a Constitution save (DC 8 + your ability modifier + proficiency) or falls prone."],
+  vex: ["Vex", "Hit and deal damage: advantage on your next attack roll against that creature before the end of your next turn."],
+};
+
+/* The standard weapons (the 2024 table; masteries are 2024 rules). [id, name, category, melee/ranged, dice, damage type, properties, range, versatile dice, mastery] */
+const W = [
+  ["club", "Club", "simple", "melee", "1d4", "bludgeoning", ["light"], "", "", "slow"],
+  ["dagger", "Dagger", "simple", "melee", "1d4", "piercing", ["finesse", "light", "thrown"], "20/60", "", "nick"],
+  ["greatclub", "Greatclub", "simple", "melee", "1d8", "bludgeoning", ["twohanded"], "", "", "push"],
+  ["handaxe", "Handaxe", "simple", "melee", "1d6", "slashing", ["light", "thrown"], "20/60", "", "vex"],
+  ["javelin", "Javelin", "simple", "melee", "1d6", "piercing", ["thrown"], "30/120", "", "slow"],
+  ["lighthammer", "Light Hammer", "simple", "melee", "1d4", "bludgeoning", ["light", "thrown"], "20/60", "", "nick"],
+  ["mace", "Mace", "simple", "melee", "1d6", "bludgeoning", [], "", "", "sap"],
+  ["quarterstaff", "Quarterstaff", "simple", "melee", "1d6", "bludgeoning", ["versatile"], "", "1d8", "topple"],
+  ["sickle", "Sickle", "simple", "melee", "1d4", "slashing", ["light"], "", "", "nick"],
+  ["spear", "Spear", "simple", "melee", "1d6", "piercing", ["thrown", "versatile"], "20/60", "1d8", "sap"],
+  ["dart", "Dart", "simple", "ranged", "1d4", "piercing", ["finesse", "thrown"], "20/60", "", "vex"],
+  ["lightcrossbow", "Light Crossbow", "simple", "ranged", "1d8", "piercing", ["ammunition", "loading", "twohanded"], "80/320", "", "slow"],
+  ["shortbow", "Shortbow", "simple", "ranged", "1d6", "piercing", ["ammunition", "twohanded"], "80/320", "", "vex"],
+  ["sling", "Sling", "simple", "ranged", "1d4", "bludgeoning", ["ammunition"], "30/120", "", "slow"],
+  ["battleaxe", "Battleaxe", "martial", "melee", "1d8", "slashing", ["versatile"], "", "1d10", "topple"],
+  ["flail", "Flail", "martial", "melee", "1d8", "bludgeoning", [], "", "", "sap"],
+  ["glaive", "Glaive", "martial", "melee", "1d10", "slashing", ["heavy", "reach", "twohanded"], "", "", "graze"],
+  ["greataxe", "Greataxe", "martial", "melee", "1d12", "slashing", ["heavy", "twohanded"], "", "", "cleave"],
+  ["greatsword", "Greatsword", "martial", "melee", "2d6", "slashing", ["heavy", "twohanded"], "", "", "graze"],
+  ["halberd", "Halberd", "martial", "melee", "1d10", "slashing", ["heavy", "reach", "twohanded"], "", "", "cleave"],
+  ["lance", "Lance", "martial", "melee", "1d10", "piercing", ["heavy", "reach", "twohanded"], "", "", "topple"],
+  ["longsword", "Longsword", "martial", "melee", "1d8", "slashing", ["versatile"], "", "1d10", "sap"],
+  ["maul", "Maul", "martial", "melee", "2d6", "bludgeoning", ["heavy", "twohanded"], "", "", "topple"],
+  ["morningstar", "Morningstar", "martial", "melee", "1d8", "piercing", [], "", "", "sap"],
+  ["pike", "Pike", "martial", "melee", "1d10", "piercing", ["heavy", "reach", "twohanded"], "", "", "push"],
+  ["rapier", "Rapier", "martial", "melee", "1d8", "piercing", ["finesse"], "", "", "vex"],
+  ["scimitar", "Scimitar", "martial", "melee", "1d6", "slashing", ["finesse", "light"], "", "", "nick"],
+  ["shortsword", "Shortsword", "martial", "melee", "1d6", "piercing", ["finesse", "light"], "", "", "vex"],
+  ["trident", "Trident", "martial", "melee", "1d8", "piercing", ["thrown", "versatile"], "20/60", "1d10", "topple"],
+  ["warpick", "War Pick", "martial", "melee", "1d8", "piercing", ["versatile"], "", "1d10", "sap"],
+  ["warhammer", "Warhammer", "martial", "melee", "1d8", "bludgeoning", ["versatile"], "", "1d10", "push"],
+  ["whip", "Whip", "martial", "melee", "1d4", "slashing", ["finesse", "reach"], "", "", "slow"],
+  ["blowgun", "Blowgun", "martial", "ranged", "1d1", "piercing", ["ammunition", "loading"], "25/100", "", "vex"],
+  ["handcrossbow", "Hand Crossbow", "martial", "ranged", "1d6", "piercing", ["ammunition", "light", "loading"], "30/120", "", "vex"],
+  ["heavycrossbow", "Heavy Crossbow", "martial", "ranged", "1d10", "piercing", ["ammunition", "heavy", "loading", "twohanded"], "100/400", "", "push"],
+  ["longbow", "Longbow", "martial", "ranged", "1d8", "piercing", ["ammunition", "heavy", "twohanded"], "150/600", "", "slow"],
+  ["musket", "Musket", "martial", "ranged", "1d12", "piercing", ["ammunition", "loading", "twohanded"], "40/120", "", "slow"],
+  ["pistol", "Pistol", "martial", "ranged", "1d10", "piercing", ["ammunition", "loading"], "30/90", "", "vex"],
+];
+export const WEAPONS = W.map(([id, name, cat, type, dice, dtype, props, range, vers, mastery]) => ({ id, name, cat, type, dice, dtype, props, range, vers, mastery }));
+const WEAP = Object.fromEntries(WEAPONS.map((w) => [w.id, w]));
+export const weaponById = (id) => WEAP[id] || null;
+export const WEAPON_GROUPS = [["simple", "melee", "Simple melee"], ["simple", "ranged", "Simple ranged"], ["martial", "melee", "Martial melee"], ["martial", "ranged", "Martial ranged"]];
+
+export const FOCI = [
+  { id: "arcane", name: "Arcane focus", hint: "crystal, orb, rod, staff or wand" },
+  { id: "druidic", name: "Druidic focus", hint: "sprig of mistletoe, wooden staff or yew wand" },
+  { id: "holy", name: "Holy symbol", hint: "amulet, emblem or reliquary" },
+  { id: "instrument", name: "Musical instrument", hint: "for bards" },
+  { id: "other", name: "Other focus", hint: "" },
+];
+
+/* ---------- cleaning (the server keeps only this) ---------- */
+const DICE = /^\d{1,2}d\d{1,3}$/i;
+const str = (v, n) => String(v ?? "").slice(0, n);
+const int = (v, lo, hi, d = 0) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
+const idOk = (v) => String(v ?? "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24);   // (letters and digits only, like the server's ids)
+export function cleanGear(g) {
+  const kind = ["weapon", "shield", "focus"].includes(g?.kind) ? g.kind : "weapon";
+  const out = { id: idOk(g?.id) || Math.random().toString(36).slice(2, 10), from: idOk(g?.from), kind, base: "", name: str(g?.name, 60).trim(), magic: int(g?.magic, 0, 3), note: str(g?.note, 200) };
+  if (kind === "weapon") {
+    out.base = WEAP[g?.base] ? g.base : "";
+    out.dice = DICE.test(String(g?.dice || "").trim()) ? String(g.dice).trim().toLowerCase() : "";
+    out.dtype = DTYPES.includes(g?.dtype) ? g.dtype : "";
+    out.type = g?.type === "ranged" ? "ranged" : "melee";
+    out.props = (Array.isArray(g?.props) ? g.props : []).filter((p) => p in PROPS).slice(0, 9);
+    out.range = str(g?.range, 20).replace(/[^\d/ ]/g, "").trim();
+    out.vers = DICE.test(String(g?.vers || "").trim()) ? String(g.vers).trim().toLowerCase() : "";
+    out.mastery = g?.mastery in MASTERY ? g.mastery : "";
+    out.extra = (Array.isArray(g?.extra) ? g.extra : []).filter((e) => DICE.test(String(e?.dice || "").trim()) && DTYPES.includes(e?.type)).slice(0, 3).map((e) => ({ dice: String(e.dice).trim().toLowerCase(), type: e.type }));
+    out.abil = ABK.includes(g?.abil) ? g.abil : "";
+    out.prof = g?.prof !== false;
+    out.atkMisc = int(g?.atkMisc, -10, 10);
+    out.dmgMisc = int(g?.dmgMisc, -10, 10);
+  } else {
+    out.equipped = g?.equipped !== false;
+    if (kind === "focus") { out.base = FOCI.some((f) => f.id === g?.base) ? g.base : "other"; out.focusDc = !!g?.focusDc; }
+  }
+  if (!out.name) out.name = defaultName(out);
+  return out;
+}
+export const cleanGearList = (list) => (Array.isArray(list) ? list : []).slice(0, 30).map(cleanGear);
+
+/* "Longsword +1", "Shield +2", "Arcane focus" */
+export function defaultName(g) {
+  const base = g.kind === "shield" ? "Shield" : g.kind === "focus" ? (FOCI.find((f) => f.id === g.base)?.name || "Focus") : (WEAP[g.base]?.name || "Weapon");
+  return `${base}${g.magic ? ` +${g.magic}` : ""}`;
+}
+
+/* A weapon's stats: from the table for a standard weapon, or its own for homebrew. */
+export function weaponOf(g) {
+  const b = WEAP[g.base];
+  if (b) return { ...b };
+  return { id: "", name: g.name, cat: "", type: g.type || "melee", dice: g.dice || "1d4", dtype: g.dtype || "bludgeoning", props: g.props || [], range: g.range || "", vers: g.vers || "", mastery: g.mastery || "" };
+}
+
+/* ---------- what it does for a character ---------- */
+const modOf = (s) => Math.floor(((Number(s) || 10) - 10) / 2);
+const profOf = (level) => 2 + Math.floor((Math.min(20, Math.max(1, Number(level) || 1)) - 1) / 4);
+const showDice = (d) => d.replace(/^1d1(?=$|[+-])/, "1");
+const withBonus = (dice, b) => (b ? `${dice}${b > 0 ? "+" : "-"}${Math.abs(b)}` : dice);
+
+/* A weapon as an attack, worked out from the character `c` (the sheet's .char): which ability, the attack bonus, the damage. */
+export function gearAttack(c, g) {
+  const w = weaponOf(g), ab = effAbilities(c), P = profOf(c?.info?.level);
+  const finesse = w.props.includes("finesse");
+  const abil = g.abil || (w.type === "ranged" && !w.props.includes("thrown") ? "dex" : finesse ? (modOf(ab.dex) > modOf(ab.str) ? "dex" : "str") : w.type === "ranged" ? "dex" : "str");
+  const m = modOf(ab[abil]), magic = Number(g.magic) || 0;
+  const bonus = m + (g.prof !== false ? P : 0) + magic + (Number(g.atkMisc) || 0);
+  const db = m + magic + (Number(g.dmgMisc) || 0);
+  const parts = [{ dice: withBonus(w.dice, db), type: w.dtype }, ...(g.extra || []).map((e) => ({ dice: e.dice, type: e.type }))];
+  const damage = parts.map((p) => `${p.dice} ${p.type}`).join(" + ");          // what is rolled (and what the server reads)
+  const shown = parts.map((p) => `${showDice(p.dice)} ${p.type}`).join(" + ");  // what is shown
+  const vers = w.props.includes("versatile") && w.vers ? `${withBonus(w.vers, db)} ${w.dtype} with two hands` : "";
+  return { id: g.id, name: g.name, abil, bonus, bonusText: `${bonus >= 0 ? "+" : "−"}${Math.abs(bonus)}`, damage, shown, parts, vers, w, mastery: w.mastery };
+}
+
+/* What equipped shields and foci add: AC, and the spell attack and save DC bonuses. (Only the best of each counts.) */
+export function gearEffects(c) {
+  const out = { ac: 0, acFrom: "", spellAtk: 0, spellDc: 0, focusFrom: "" };
+  for (const g of c?.gear || []) {
+    if (g.equipped === false) continue;
+    if (g.kind === "shield") { const v = 2 + (Number(g.magic) || 0); if (v > out.ac) { out.ac = v; out.acFrom = g.name; } }
+    if (g.kind === "focus" && g.magic > 0) {
+      if (g.magic > out.spellAtk) { out.spellAtk = g.magic; out.focusFrom = g.name; }
+      if (g.focusDc && g.magic > out.spellDc) out.spellDc = g.magic;
+    }
+  }
+  return out;
+}
+
+/* One line for an inventory list or a card. */
+export function gearSummary(g) {
+  if (g.kind === "shield") return `+${2 + (g.magic || 0)} AC`;
+  if (g.kind === "focus") return g.magic ? `+${g.magic} spell attacks${g.focusDc ? " and save DCs" : ""}` : "Spellcasting focus";
+  const w = weaponOf(g);
+  const dmg = [`${showDice(w.dice)}${g.magic ? `+${g.magic}` : ""} ${w.dtype}`, ...(g.extra || []).map((e) => `${e.dice} ${e.type}`)].join(" + ");
+  const props = w.props.map((p) => (p === "versatile" && w.vers ? `versatile (${w.vers})` : p === "thrown" || p === "ammunition" ? `${PROPS[p].toLowerCase()}${w.range ? ` ${w.range} ft` : ""}` : PROPS[p].toLowerCase()));
+  return [dmg, props.join(", "), w.mastery ? `mastery: ${MASTERY[w.mastery][0]}` : ""].filter(Boolean).join(" · ");
+}
+
+/* ---------- the DM gives, the sheet follows ---------- */
+/* Make a character's gear match the items the DM has given them: add new ones, update changed ones, remove ones taken away.
+   The player's own choices (equipped, proficient, ability) are kept. Returns true if anything changed. */
+export function syncGearFromItems(c, items) {
+  c.gear = Array.isArray(c.gear) ? c.gear : [];
+  const given = (items || []).filter((it) => it && it.gear && it.id);
+  let changed = false;
+  for (const it of given) {
+    const want = cleanGear({ ...it.gear, id: `inv${idOk(it.id)}`.slice(0, 24), from: it.id, name: it.gear.name || it.name });
+    const have = c.gear.find((g) => g.from === it.id);
+    if (!have) { c.gear.push(want); changed = true; continue; }
+    const keep = { equipped: have.equipped, prof: have.prof, abil: have.abil };
+    const next = { ...want, id: have.id };
+    if (want.kind === "weapon") { next.prof = keep.prof; next.abil = keep.abil; } else next.equipped = keep.equipped;
+    if (JSON.stringify(next) !== JSON.stringify(have)) { Object.keys(have).forEach((k) => delete have[k]); Object.assign(have, next); changed = true; }
+  }
+  const ids = new Set(given.map((it) => it.id));
+  for (let i = c.gear.length - 1; i >= 0; i--) if (c.gear[i].from && !ids.has(c.gear[i].from)) { c.gear.splice(i, 1); changed = true; }   // (edited in place: the sheet holds on to this list)
+  return changed;
+}

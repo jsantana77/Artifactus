@@ -1,3 +1,5 @@
+import { gearAttack, gearEffects, gearSummary, MASTERY } from "./gear.js";
+import { openGearBuilder } from "./gearui.js";
 import { RACES, RACE_GROUPS, ABK, ABIL_NAMES, SKILL_NAMES, raceView, effAbilities, effSkills, raceSkills, asiText, applyRace, setPick } from "./races.js";
 import { CLASS_LIST, SUBCLASSES, classNamed, subclassNamed } from "./subclasses.js";
 import { esc, uid } from "./common.js";
@@ -20,6 +22,7 @@ const PROF_MARK = ["○", "●", "◉"];
 export const blankChar = () => ({
   info: { class: "", subclass: "", race: "", background: "", alignment: "", player: "", xp: "", level: 1 },
   race: { id: "", picks: {}, custom: {} },
+  gear: [],
   abilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
   saves: { str: false, dex: false, con: false, int: false, wis: false, cha: false },
   skills: {},
@@ -55,6 +58,7 @@ function calcNum(key, c) {
   const P = profBonus(c.info.level);
   const [type, k] = key.split(":");
   const ab = effAbilities(c), sk = effSkills(c);   // the base scores plus the race
+  const fx = gearEffects(c);                         // an equipped magic focus
   switch (type) {
     case "prof": return P;
     case "mod": return mod(ab[k]);
@@ -65,8 +69,8 @@ function calcNum(key, c) {
     }
     case "init": return mod(ab.dex) + c.combat.initMisc;
     case "passive": return 10 + mod(ab.wis) + P * (sk.perception || 0);
-    case "dc": return c.cast ? 8 + P + mod(ab[c.cast]) : null;
-    case "atk": return c.cast ? P + mod(ab[c.cast]) : null;
+    case "dc": return c.cast ? 8 + P + mod(ab[c.cast]) + fx.spellDc : null;
+    case "atk": return c.cast ? P + mod(ab[c.cast]) + fx.spellAtk : null;
     default: return null;
   }
 }
@@ -212,7 +216,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
 
     const combat = `${hpHTML()}
       <div class="cgrid">
-        ${number("Armor class", "combat.ac", cb.ac, 0, 40)}
+        ${number("Armor class", "combat.ac", cb.ac, 0, 40).replace("</label>", '<small class="acb" data-acb></small></label>')}
         ${text("Speed", "combat.speed", cb.speed, 'maxlength="30"')}
         ${number("Initiative bonus", "combat.initMisc", cb.initMisc, -10, 20)}
         ${number("Temp HP", "combat.tempHp", cb.tempHp, 0, 999)}
@@ -261,6 +265,24 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
         </div>
       </div>`).join("")}
       ${c.attacks.length < 12 ? '<button class="btn small" type="button" data-act="addatk">Add attack</button>' : ""}`;
+    /* weapons, shields and foci: their numbers are worked out from the character, so they stay right as scores and level change */
+    const fxNow = gearEffects(c);
+    const gearRows = (c.gear || []).map((g) => {
+      const head = `<div class="gname"><b>${esc(g.name)}</b>${g.from ? '<small class="gfrom">from your DM</small>' : ""}<small>${esc(gearSummary(g))}</small>${g.note ? `<small>${esc(g.note)}</small>` : ""}</div>`;
+      if (g.kind !== "weapon") return `<div class="gearrow" data-gid="${g.id}">${head}<div class="gnums"><label class="check"><input type="checkbox" data-gequip ${g.equipped !== false ? "checked" : ""}> Equipped</label></div>
+        <div class="atkbtns">${g.from ? "" : '<button class="btn small ghost" type="button" data-act="gedit">Edit</button>'}</div></div>`;
+      const a = gearAttack(c, g);
+      const own = g.from ? `<label class="check"><input type="checkbox" data-gprof ${g.prof !== false ? "checked" : ""}> Proficient</label>
+        <select data-gabil aria-label="Attack ability"><option value="">Ability: automatic (${a.abil.toUpperCase()})</option>${ABK.map((k) => `<option value="${k}" ${g.abil === k ? "selected" : ""}>${ABIL_NAMES[k]}</option>`).join("")}</select>` : "";
+      return `<div class="gearrow" data-gid="${g.id}">${head}
+        <div class="gnums"><b>${esc(a.bonusText)}</b> to hit · <b>${esc(a.shown)}</b>${a.vers ? ` <small>(${esc(a.vers)})</small>` : ""}${a.mastery ? ` <small title="${esc(MASTERY[a.mastery][1])}">· ${MASTERY[a.mastery][0]}</small>` : ""}${own ? `<div class="gown">${own}</div>` : ""}</div>
+        <div class="atkbtns"><button class="rollbtn" type="button" data-act="gatk">Attack</button><button class="rollbtn" type="button" data-act="gdmg">Damage</button>
+          ${onUse ? '<button class="rollbtn use" type="button" data-act="guse" title="Choose who to attack, and the dice roll themselves">On a target…</button>' : ""}
+          ${g.from ? "" : '<button class="btn small ghost" type="button" data-act="gedit">Edit</button>'}</div></div>`;
+    }).join("");
+    const weaponsAll = `<div class="gearlist">${gearRows || '<p class="hint">No weapons, shields or foci yet.</p>'}</div>
+      ${(c.gear || []).length < 30 ? '<button class="btn small primary" type="button" data-act="gadd">Add a weapon, shield or focus…</button>' : ""}
+      <h4 class="gh">Other attacks <small>(typed by hand: unarmed strikes, spells, anything else)</small></h4>${attacks}`;
 
     const casting = `<div class="cgrid">
         <label class="cf"><span>Spellcasting ability</span>
@@ -268,6 +290,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
             `<option value="${k}" ${c.cast === k ? "selected" : ""}>${n}</option>`).join("")}</select></label>
       </div>
       <div class="cstats"><div><span>Spell save DC</span>${calcSpan("dc")}</div><div><span>Spell attack</span>${rollBtn("atk", "Spell attack")}</div></div>
+      ${fxNow.spellAtk ? `<p class="hint">Includes +${fxNow.spellAtk} to spell attacks${fxNow.spellDc ? ` and +${fxNow.spellDc} to save DCs` : ""} from ${esc(fxNow.focusFrom)}.</p>` : ""}
       <p class="hint">Your slots and known spells are under Spells.</p>`;
 
     const feats = `${area("Features and traits", "text.features", c.text.features, 6, 3000)}
@@ -288,7 +311,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
       ${section("combat", "Hit points and combat", combat)}
       ${section("abilities", "Abilities and saving throws", abilities)}
       ${section("skills", "Skills", skills)}
-      ${section("attacks", "Attacks", attacks)}
+      ${section("attacks", "Weapons and attacks", weaponsAll)}
       ${section("casting", "Spellcasting", casting)}
       ${section("feats", "Features and proficiencies", feats)}
       ${section("story", "Personality and backstory", story)}
@@ -298,7 +321,8 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
 
   function updateDerived() {
     const c = charOf(store.view);
-    const rvNow = raceView(c), eff = effAbilities(c);
+    const rvNow = raceView(c), eff = effAbilities(c), gfx = gearEffects(c);
+    root.querySelectorAll("[data-acb]").forEach((el) => { el.innerHTML = gfx.ac ? `+${gfx.ac} ${esc(gfx.acFrom)} <b>= ${(Number(c.combat.ac) || 0) + gfx.ac}</b>` : ""; });
     root.querySelectorAll("[data-abrace]").forEach((el) => {
       const k = el.dataset.abrace, b = rvNow?.asi[k] || 0;
       el.innerHTML = b ? `<small>${b > 0 ? "+" : "−"}${Math.abs(b)} race</small> <b>= ${eff[k]}</b>` : "";
@@ -350,6 +374,42 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     const r = d20(m, how);
     how = "normal";
     announce({ label: label + tag, total: r.total, detail: r.detail, nat: r.nat, kind: key === "init" ? "initiative" : "check", key });
+  }
+
+  /* ----- weapons from the gear list ----- */
+  const gearAtkFor = (gid) => { const c = charOf(store.view), g = (c.gear || []).find((x) => x.id === gid && x.kind === "weapon"); return g ? gearAttack(c, g) : null; };
+  function gearAct(act, gid) {
+    const doc = root.ownerDocument;
+    if (act === "gadd" || act === "gedit") {
+      const c = charOf(store.view), cur = act === "gedit" ? (c.gear || []).find((x) => x.id === gid) : null;
+      openGearBuilder({ doc, value: cur, char: c,
+        onSave: (ng) => store.mutate((d) => { const ch = charOf(d); ch.gear ||= []; const i = ch.gear.findIndex((x) => x.id === ng.id); if (i >= 0) ch.gear[i] = ng; else ch.gear.push(ng); }),
+        onDelete: cur ? () => store.mutate((d) => { const ch = charOf(d), i = (ch.gear || []).findIndex((x) => x.id === cur.id); if (i >= 0) ch.gear.splice(i, 1); }) : null });
+      return;
+    }
+    const a = gearAtkFor(gid);
+    if (!a) return;
+    if (act === "guse") { onUse?.({ id: a.id, name: a.name, bonus: a.bonusText, damage: a.damage }); return; }
+    if (act === "gatk") {
+      const r = d20(a.bonus, how);
+      how = "normal";
+      lastAtk = { id: gid, nat: r.nat };
+      announce({ label: `${a.name}${tagFor()}`, total: r.total, detail: r.detail, nat: r.nat, kind: "attack" });
+      return;
+    }
+    const crit = lastAtk && lastAtk.id === gid && lastAtk.nat === 20;   // a natural 20 on the last attack doubles every die
+    let total = 0;
+    const bits = [];
+    try {
+      for (const p of a.parts) {
+        const expr = p.dice.replace(/(\d*)d(\d+)/gi, (_, n, sides) => `${crit ? 2 * (parseInt(n) || 1) : parseInt(n) || 1}d${sides}`);
+        const res = rollExpr(expr);
+        total += res.total;
+        bits.push(`${describe(res)} ${p.type}`);
+      }
+    } catch (err) { tell(err.message); return; }
+    lastAtk = null;
+    announce({ label: `${a.name} damage${crit ? " (critical)" : ""}`, total, detail: bits.join(" + "), nat: null, kind: "damage" });
   }
 
   function rollAttack(id) {
@@ -407,6 +467,13 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
 
   const onEdit = (e) => {
     const el = e.target;
+    if (el.dataset.gequip !== undefined || el.dataset.gprof !== undefined || el.dataset.gabil !== undefined) {   // a weapon's or shield's own switches
+      const gid = el.closest("[data-gid]").dataset.gid, field = el.dataset.gequip !== undefined ? "equipped" : el.dataset.gprof !== undefined ? "prof" : "abil";
+      const v = field === "abil" ? el.value : el.checked;
+      store.mutate((d) => { const g = (charOf(d).gear || []).find((x) => x.id === gid); if (g) g[field] = v; }, { key: `g:${gid}:${field}`, delay: 150 });
+      render(true);
+      return;
+    }
     if (el.dataset.race !== undefined) {   // choosing a race: its bonuses, speed and traits apply at once
       const v = el.value;
       store.mutate((d) => applyRace(charOf(d), v), { key: "c:race", delay: 150 });
@@ -463,6 +530,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     const b = e.target.closest("[data-act]");
     if (!b) return;
     const act = b.dataset.act;
+    if (act === "gatk" || act === "gdmg" || act === "guse" || act === "gedit" || act === "gadd") { gearAct(act, b.closest("[data-gid]")?.dataset.gid); return; }
     if (act === "rollatk" || act === "rolldmg") { (act === "rollatk" ? rollAttack : rollDamage)(b.closest("[data-id]").dataset.id); return; }
     if (act === "useatk") { const a = charOf(store.view).attacks.find((x) => x.id === b.closest("[data-id]").dataset.id); if (a) onUse(a); return; }
     if (act === "deathroll") { rollDeathSave(); return; }

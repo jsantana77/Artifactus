@@ -1,3 +1,4 @@
+import { gearAttack, gearEffects } from "./gear.js";
 import { effAbilities, effSkills, raceBrief } from "./races.js";
 import { esc, TYPES } from "./common.js";
 import { cardHTML } from "./creatures.js";
@@ -16,6 +17,7 @@ const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 export function pcStats(sheet) {
   if (!sheet) return null;
   const c = charOf(JSON.parse(JSON.stringify(sheet)));   // a copy: charOf fills in anything missing
+  const gearAtks = (c.gear || []).filter((g) => g.kind === "weapon").map((g) => gearAttack(c, g)), fx = gearEffects(c);   // (before the copy's scores change below)
   c.abilities = effAbilities(c);   // (the copy gets the real scores: typed ones plus the race's, and the race's skills)
   c.skills = effSkills(c);
   const P = profBonus(c.info.level);
@@ -26,11 +28,11 @@ export function pcStats(sheet) {
   const cls = [c.info.class, String(c.info.subclass || "").trim() ? `(${String(c.info.subclass).trim()})` : ""].filter((x) => String(x).trim()).join(" ");
   const who = [c.info.level ? `Level ${c.info.level}` : "", c.info.race, cls].filter((x) => String(x).trim()).join(" ");
   return {
-    c, P, who, slots, ac: c.combat.ac, speed: c.combat.speed,
+    c, P, who, slots, gearAtks, fx, ac: fx.ac ? (Number(c.combat.ac) || 0) + fx.ac : c.combat.ac, speed: c.combat.speed,
     init: mod(c.abilities.dex) + (Number(c.combat.initMisc) || 0),
     passive: 10 + mod(c.abilities.wis) + P * (c.skills.perception || 0),
-    dc: c.cast ? 8 + P + mod(c.abilities[c.cast]) : null,
-    atk: c.cast ? P + mod(c.abilities[c.cast]) : null,
+    dc: c.cast ? 8 + P + mod(c.abilities[c.cast]) + fx.spellDc : null,
+    atk: c.cast ? P + mod(c.abilities[c.cast]) + fx.spellAtk : null,
     saves: ABIL.filter(([k]) => c.saves[k]).map(([k]) => `${k.toUpperCase()} ${sg(save(k))}`),
     skills: SKILLS.filter((s) => c.skills[s[0]]).map((s) => `${s[1]} ${sg(skill(s))}${c.skills[s[0]] === 2 ? " ◉" : ""}`),
   };
@@ -49,7 +51,7 @@ export function pcCardHTML(e, sheet, opts = {}) {
   const { c, P } = st;
   const key = opts.key || e?.id || "pc", omap = opts.open || null, def = new Set(opts.openByDefault || []);
   const line = (label, v) => (String(v ?? "").trim() ? `<p class="sc-line"><b>${label}</b> ${esc(String(v))}</p>` : "");
-  const attacks = c.attacks.filter((a) => String(a.name).trim()).map((a) => `<li><b>${esc(a.name)}</b> ${esc([a.bonus, a.damage].filter((x) => String(x).trim()).join(" · "))}</li>`).join("");
+  const attacks = (st.gearAtks || []).map((a) => `<li><b>${esc(a.name)}</b> ${esc(`${a.bonusText} to hit · ${a.shown}`)}</li>`).join("") + c.attacks.filter((a) => String(a.name).trim()).map((a) => `<li><b>${esc(a.name)}</b> ${esc([a.bonus, a.damage].filter((x) => String(x).trim()).join(" · "))}</li>`).join("");
 
   // spells, grouped by level, with how many slots are left at each level
   let spellsBlock = "";
@@ -73,7 +75,7 @@ export function pcCardHTML(e, sheet, opts = {}) {
   return `<article class="statcard pc">
     <p class="sc-sub">${esc(st.who || "Player character")}${String(c.info.player).trim() ? ` · played by ${esc(c.info.player)}` : ""}</p>
     <hr>
-    ${opts.hpLine && e && (e.hp != null || e.maxHp != null) ? line("Hit Points", `${e.hp ?? "?"} / ${e.maxHp ?? "?"}`) : ""}${line("Armor Class", c.combat.ac)}${line("Speed", c.combat.speed)}${line("Initiative", sg(st.init))}${line("Proficiency", sg(P))}${line("Passive Perception", st.passive)}
+    ${opts.hpLine && e && (e.hp != null || e.maxHp != null) ? line("Hit Points", `${e.hp ?? "?"} / ${e.maxHp ?? "?"}`) : ""}${line("Armor Class", st.fx?.ac ? `${st.ac} (with ${st.fx.acFrom})` : c.combat.ac)}${line("Speed", c.combat.speed)}${line("Initiative", sg(st.init))}${line("Proficiency", sg(P))}${line("Passive Perception", st.passive)}
     ${Number(c.combat.tempHp) > 0 ? line("Temporary HP", c.combat.tempHp) : ""}${raceBrief(c) ? line("Race", raceBrief(c)) : ""}
     <hr>
     <div class="sc-abil">${ABIL.map(([k]) => `<div><b>${k.toUpperCase()}</b><span>${c.abilities[k]} (${sg(mod(c.abilities[k]))})</span></div>`).join("")}</div>

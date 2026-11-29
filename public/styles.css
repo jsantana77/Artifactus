@@ -880,3 +880,29 @@ dialog.actdlg::backdrop{background:rgba(5,8,14,.62)}
 .rtraits{margin:.4rem 0 0}
 .rtraits dt{font-weight:600;margin-top:.45rem}
 .rtraits dd{margin:.1rem 0 0;color:var(--mute)}
+
+/* weapons, shields and foci */
+.gearlist{display:grid;gap:.5rem;margin-bottom:.6rem}
+.gearrow{border:1px solid var(--line);border-radius:10px;padding:.5rem .6rem;display:grid;gap:.35rem}
+.gname{display:flex;flex-wrap:wrap;gap:.2rem .6rem;align-items:baseline}
+.gname small{color:var(--mute)}
+.gfrom{color:var(--brass)!important}
+.gnums b{color:var(--brass)}
+.gown{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center;margin-top:.3rem}
+.gown select{max-width:16rem}
+h4.gh{margin:.9rem 0 .4rem;font-size:.95rem}
+h4.gh small{color:var(--mute);font-weight:400}
+.acb{display:block;font-size:.8rem;color:var(--mute);margin-top:.2rem}
+.acb:empty{display:none}
+.acb b{color:var(--brass)}
+.geardlg{width:min(94vw,620px)}
+.gform .seg{margin:.4rem 0 .8rem}
+.gbox{border:1px solid var(--line);border-radius:10px;margin:.6rem 0;padding:.5rem .7rem}
+.gbox legend{color:var(--mute);font-size:.85rem;padding:0 .3rem}
+.gprops{display:flex;flex-wrap:wrap;gap:.3rem .9rem;margin-top:.5rem}
+.gextra{display:flex;gap:.4rem;align-items:center;margin:.3rem 0}
+.gextra input{width:6rem}
+.gmore{margin:.5rem 0}
+.gprev{background:var(--panel2);border-radius:8px;padding:.5rem .7rem;margin:.6rem 0}
+.igear{color:var(--brass)!important}
+.gfield .lbl{display:block;font-size:.9rem;margin-bottom:.2rem}

@@ -57,6 +57,7 @@
 // A DM proves who they are with either the table PIN or "acct:<token>" in the x-pin header; the token only
 // works for tables the account owns. Player requests for a locked character carry the header x-player.
 import { raceById } from "../../public/races.js";
+import { cleanGearList, gearAttack } from "../../public/gear.js";
 import { getStore } from "@netlify/blobs";
 import { classifySpell, resolveAction, summarize, pcFromSheet, parseBonus, parseDamageText, parseAc, parseSaveList, modOf } from "../../public/actionrules.js";
 
@@ -207,6 +208,7 @@ function cleanChar(c) {
   for (const k of SKILL_KEYS) { const v = num(sk[k], 0, 2, 0); if (v) skills[k] = v; }
   return {
     race: cleanRace(c.race),
+    gear: cleanGearList(c.gear),
     info: {
       class: str(info.class, 40), subclass: str(info.subclass, 60), race: str(info.race, 40), background: str(info.background, 40),
       alignment: str(info.alignment, 40), player: str(info.player, 40), xp: str(info.xp, 20), level: num(info.level, 1, 20, 1),
@@ -994,10 +996,16 @@ export default async (req) => {
         const sheet = readSheet(raw), pc = pcFromSheet(sheet);
         if (b.kind === "attack") {
           const a = sheet.char.attacks.find((x) => x.id === cleanId(b.ref));
-          if (!a) return fail(400, "That attack isn't on the character sheet.");
-          const bonus = parseBonus(a.bonus);
-          if (!Number.isFinite(bonus)) return fail(400, `Enter ${a.name || "the attack"}'s bonus on the sheet first, like +5.`);
-          action = { type: "attack", name: a.name || "Attack", bonus, damage: parseDamageText(a.damage) };
+          const g = a ? null : (sheet.char.gear || []).find((x) => x.id === cleanId(b.ref) && x.kind === "weapon");
+          if (!a && !g) return fail(400, "That attack isn't on the character sheet.");
+          if (g) {   // a weapon from the gear list: worked out here from the sheet, the same way the sheet shows it
+            const ga = gearAttack(sheet.char, g);
+            action = { type: "attack", name: ga.name, bonus: ga.bonus, damage: parseDamageText(ga.damage) };
+          } else {
+            const bonus = parseBonus(a.bonus);
+            if (!Number.isFinite(bonus)) return fail(400, `Enter ${a.name || "the attack"}'s bonus on the sheet first, like +5.`);
+            action = { type: "attack", name: a.name || "Attack", bonus, damage: parseDamageText(a.damage) };
+          }
         } else if (b.kind === "spell") {
           const sp = sheet.spells.find((x) => x.id === cleanId(b.ref)) || sheet.spells.find((x) => x.name.toLowerCase() === String(b.ref || "").toLowerCase());
           if (!sp) return fail(400, "That spell isn't on the character sheet.");

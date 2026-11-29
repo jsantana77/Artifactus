@@ -1,3 +1,5 @@
+import { gearSummary, syncGearFromItems } from "./gear.js";
+import { openGearBuilder } from "./gearui.js";
 import { effAbilities, raceView } from "./races.js";
 import { call, uid, esc, clamp, TYPES, OBJECT_ICONS, OBJECT_SHAPES, OBJECT_TINTS, OBJECT_PRESETS, STRUCT_SHAPES, MapView, pingColor, PING_TTL, defaultPersp, FT_PER_SQUARE, turnKey, MIN_SQUARE, autoLineWidth, OBJECT_MIN, OBJECT_MAX, PERSON_MIN, PERSON_MAX } from "./common.js";
 import { mountRoller, rand } from "./dice.js";
@@ -1190,6 +1192,7 @@ const owners = () => [
 
 function renderInv() {
   for (const o of owners()) state.inv[o.id] ||= [];
+  queueMicrotask(syncAllGear);
   $("#board").innerHTML = owners().map((o) => {
     const items = state.inv[o.id];
     return `<section class="col ${o.kind}" data-owner="${o.id}">
@@ -1198,7 +1201,7 @@ function renderInv() {
       <div class="items">${items.map((it) => `
         <article class="item" data-id="${it.id}" data-owner="${o.id}">
           <span class="grip" aria-hidden="true">⋮⋮</span>
-          <div class="imain"><b>${esc(it.name)}</b>${it.note ? `<small>${esc(it.note)}</small>` : ""}</div>
+          <div class="imain"><b>${esc(it.name)}</b>${it.gear ? `<small class="igear">${esc(gearSummary(it.gear))}</small>` : ""}${it.note ? `<small>${esc(it.note)}</small>` : ""}</div>
           <div class="qty"><button data-q="-1" aria-label="Decrease quantity">−</button><span>${it.qty}</span><button data-q="1" aria-label="Increase quantity">+</button></div>
         </article>`).join("")}</div>
       <button class="btn small" data-add="${o.id}" type="button">Add item</button>
@@ -1223,13 +1226,26 @@ board.addEventListener("click", (e) => {
   itemDialog(owner, it);
 });
 
+/* Items with stats that a player holds appear on their sheet: keep every loaded sheet in step with the inventory. */
+function syncAllGear() {
+  for (const [pid, o] of sheets) {
+    if (!o?.store?.loaded) continue;
+    const items = state.inv?.[pid] || [], probe = JSON.parse(JSON.stringify(charOf(o.store.view)));
+    if (syncGearFromItems(probe, items)) o.store.mutate((d) => syncGearFromItems(charOf(d), items), { key: "gear-sync", delay: 300 });
+  }
+}
+
 function itemDialog(owner, it) {
+  let pendingGear;   // undefined: unchanged; null: removed; otherwise the new stats
   openDlg(`
     <form>
       <h2>${it ? "Edit item" : "Add item"}</h2>
       <div class="field"><label for="i_name">Name</label><input id="i_name" name="name" type="text" value="${esc(it?.name || "")}" maxlength="60" required autofocus></div>
       <div class="field"><label for="i_qty">Quantity</label><input id="i_qty" name="qty" type="number" min="1" value="${it?.qty || 1}"></div>
       <div class="field"><label for="i_note">Notes</label><input id="i_note" name="note" type="text" value="${esc(it?.note || "")}" maxlength="120" placeholder="Weight, damage, attunement…"></div>
+      <div class="field gfield"><span class="lbl">Weapon, shield or focus</span><p class="hint" data-gsum>${it?.gear ? esc(gearSummary(it.gear)) : "Not a weapon, shield or focus. Give it stats and, in a player's hands, it appears on their sheet."}</p>
+        <button type="button" class="btn small" data-gbuild>${it?.gear ? "Change its stats…" : "Make it a weapon, shield or focus…"}</button>
+        <button type="button" class="btn small ghost" data-gclear ${it?.gear ? "" : "hidden"}>Remove the stats</button></div>
       <div class="dlg-actions">
         ${it ? '<button type="button" class="btn danger push" data-delete>Delete</button>' : ""}
         <button type="button" class="btn" data-close>Cancel</button>
@@ -1240,16 +1256,28 @@ function itemDialog(owner, it) {
       const name = d.name.trim();
       if (!name) return;
       const qty = Math.max(1, parseInt(d.qty) || 1);
-      if (it) { it.name = name; it.qty = qty; it.note = d.note.trim(); }
-      else (state.inv[owner] ||= []).push({ id: uid(), name, qty, note: d.note.trim() });
+      if (it) { it.name = name; it.qty = qty; it.note = d.note.trim(); if (pendingGear !== undefined) { if (pendingGear) it.gear = pendingGear; else delete it.gear; } }
+      else (state.inv[owner] ||= []).push({ id: uid(), name, qty, note: d.note.trim(), ...(pendingGear ? { gear: pendingGear } : {}) });
       dlg.close();
       changed();
     },
-    (root) => root.querySelector("[data-delete]")?.addEventListener("click", () => {
-      state.inv[owner] = state.inv[owner].filter((x) => x.id !== it.id);
-      dlg.close();
-      changed();
-    }));
+    (root) => {
+      // stats for a weapon, shield or focus (kept with the item; they follow it onto a player's sheet)
+      root.querySelector("[data-gbuild]").addEventListener("click", () => openGearBuilder({
+        doc: document, value: pendingGear !== undefined ? pendingGear : it?.gear || null, title: "Weapon, shield or focus",
+        onSave: (g) => {
+          pendingGear = g;
+          root.querySelector("[data-gsum]").textContent = gearSummary(g);
+          root.querySelector("[data-gclear]").hidden = false;
+          const nm = root.querySelector("#i_name"); if (!nm.value.trim()) nm.value = g.name;
+        } }));
+      root.querySelector("[data-gclear]").addEventListener("click", (e) => { pendingGear = null; root.querySelector("[data-gsum]").textContent = "Not a weapon, shield or focus."; e.currentTarget.hidden = true; });
+      root.querySelector("[data-delete]")?.addEventListener("click", () => {
+        state.inv[owner] = state.inv[owner].filter((x) => x.id !== it.id);
+        dlg.close();
+        changed();
+      });
+    });
 }
 
 /* Pointer-based drag between columns: works with mouse, finger, and stylus. */
@@ -1336,6 +1364,7 @@ function renderParty() {
     if (!o) {
       const pid0 = pc.id;
       const store = new SheetStore(room, pc.id, { pin });
+      store.subscribe(() => { if (store.loaded) queueMicrotask(syncAllGear); });   // (items with stats follow onto the sheet once it has loaded)
       const el = document.createElement("section");
       el.className = "pcard";
       el.dataset.pid = pc.id;

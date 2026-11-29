@@ -1,3 +1,4 @@
+import { gearEffects } from "./gear.js";
 import { effAbilities } from "./races.js";
 /* The rules for using an attack or a spell on one or more targets: what kind of spell it is, how its damage scales, whether an attack
    hits, whether a target makes its saving throw, and how much damage that ends up as.
@@ -172,8 +173,9 @@ export function pcFromSheet(sheet) {
   const save = {};
   for (const k of ABIL) save[k] = modOf(ab[k]) + (c.saves?.[k] ? prof : 0);
   const cast = ABIL.includes(c.cast) ? c.cast : "";
-  return { level, prof, ac: Number.isFinite(Number(c.combat?.ac)) && c.combat?.ac !== "" ? Number(c.combat.ac) : null, save,
-    cast, spellMod: cast ? modOf(ab[cast]) : 0, spellDC: cast ? 8 + prof + modOf(ab[cast]) : null, spellAtk: cast ? prof + modOf(ab[cast]) : null };
+  const fx = gearEffects(c);   // an equipped shield and magic focus
+  return { level, prof, ac: Number.isFinite(Number(c.combat?.ac)) && c.combat?.ac !== "" ? Number(c.combat.ac) + fx.ac : null, save,
+    cast, spellMod: cast ? modOf(ab[cast]) : 0, spellDC: cast ? 8 + prof + modOf(ab[cast]) + fx.spellDc : null, spellAtk: cast ? prof + modOf(ab[cast]) + fx.spellAtk : null };
 }
 
 /* ---------- using an action on targets ---------- */

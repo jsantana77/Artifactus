@@ -5,7 +5,8 @@ import { call, esc, TYPES, MapView, uid, pingColor, PING_TTL, getAccount } from 
 import { openPopout } from "./popout.js";
 import { mountRoller, rand } from "./dice.js";
 import { SheetStore, mountBook, mountNotes } from "./sheet.js";
-import { mountChar } from "./charsheet.js";
+import { mountChar, charOf } from "./charsheet.js";
+import { gearSummary, syncGearFromItems } from "./gear.js";
 import { Library } from "./library.js";
 import { CAMPAIGN_FIELDS, SESSION_FIELDS, prettyDate } from "./campaign.js";
 
@@ -449,7 +450,7 @@ const loginPrompt = (what) => `<p class="empty">Log in to your character to ${wh
 function itemList(items) {
   if (!items || !items.length) return '<p class="empty">Nothing here yet.</p>';
   return `<ul class="pitems">${items.map((it) =>
-    `<li><span><b>${esc(it.name)}</b>${it.note ? `<small>${esc(it.note)}</small>` : ""}</span><span>×${it.qty}</span></li>`).join("")}</ul>`;
+    `<li><span><b>${esc(it.name)}</b>${it.gear ? `<small>${esc(gearSummary(it.gear))}</small>` : ""}${it.note ? `<small>${esc(it.note)}</small>` : ""}</span><span>×${it.qty}</span></li>`).join("")}</ul>`;
 }
 
 /* Spells and notes live in a per-character sheet saved on the server. */
@@ -493,7 +494,7 @@ function bindStore() {
   if (storePid === me) return;
   storePid = me;
   store = new SheetStore(room, me, auth());
-  store.subscribe(() => { if (store.status === "auth") logout("Your login changed, so please sign in again."); });
+  store.subscribe(() => { if (store.status === "auth") logout("Your login changed, so please sign in again."); else queueMicrotask(syncMyGear); });   // (gear the DM gave follows once the sheet is loaded)
   for (const [sel, mount, opts] of [
     ["#charBody", mountChar, { hp: hpOpts, onRoll: sheetRoll, onUse: (a) => useAction("attack", a) }],
     ["#spellBody", mountBook, { canEdit: true, library, onCast: (sp) => useAction("spell", sp) }],
@@ -781,6 +782,13 @@ updateWho();
 let timer;
 const schedule = () => { clearTimeout(timer); timer = setTimeout(poll, 2000); };
 
+/* ---------- weapons, shields and foci the DM gives this character appear on their sheet ---------- */
+function syncMyGear() {
+  if (!store || !store.loaded || !st?.inv) return;
+  const items = st.inv[me] || [], probe = JSON.parse(JSON.stringify(charOf(store.view)));
+  if (syncGearFromItems(probe, items)) store.mutate((d) => syncGearFromItems(charOf(d), items), { key: "gear-sync", delay: 300 });
+}
+
 /* ---------- the DM's look-around photo ---------- */
 /* When the DM shows a 360° photo it opens full screen for everyone. Players can look all around in it (unless the DM has locked the
    view), go back to the map, and come back with the Look around button. If the DM points everyone somewhere new, it glides there. */
@@ -850,6 +858,7 @@ async function poll() {
       }
       render();
       syncPano();
+      syncMyGear();
       showFx(r.fx, r.now);
       fxSeq = r.fxSeq ?? fxSeq;
       if (first || !session) maybeAskLogin();
