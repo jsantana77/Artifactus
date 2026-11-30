@@ -1,3 +1,5 @@
+import { hbActive, hbState, gearNeedsOk, raceNeedsOk, classNeedsOk } from "./homebrew.js";
+import { classList, levelIn, totalLevel, setClasses, canAddClass, prereqText, whoText } from "./multiclass.js";
 import { CLASS_FEATURES, classEffects, classEffectText, classResources, spend, rest, rageDamage, sneakDice, martialDie } from "./classfeatures.js";
 import { FEATS, FEAT_GROUPS, featById, featApplied, featTotals, effSaves, addFeat, removeFeat, setFeatPick } from "./feats.js";
 import { initiativeOf, passiveOf } from "./subeffects.js";
@@ -113,7 +115,19 @@ const STATUS = { saved: "Saved", saving: "Saving…", error: "Offline, retrying�
 
 /* hp: optional { get() -> {hp, maxHp, pending}, set(hp, maxHp) -> Promise<string> }. Players use it to
    send HP changes to the DM. The DM edits HP from the initiative list, so passes nothing. */
-export function mountChar(root, store, { hp = null, onRoll = null, onUse = null } = {}) {
+export function mountChar(root, store, { hp = null, onRoll = null, onUse = null, rules = null } = {}) {
+  const rulesNow = () => (typeof rules === "function" ? rules() : rules) || null;   // the campaign's rules (multiclassing...), if this is in a campaign
+  /* Where a piece of homebrew stands with the DM (nothing is shown when approvals are off and it was never sent). */
+  const hbLine = (x, needs = true) => {
+    if (!needs) return "";
+    const on = !!rulesNow()?.homebrew;
+    if (!x?.hb && !on) return "";
+    const st = x?.hb ? hbState(x) : "pending", note = x?.hb?.note ? esc(x.hb.note) : "";
+    if (st === "approved") return `<p class="hbst ok">Approved by your DM${note ? `: ${note}` : "."}</p>`;
+    if (st === "vetoed") return `<p class="hbst no">Your DM said no${note ? `: ${note}` : "."} Change it and it goes back to them.</p>`;
+    if (st === "changes") return `<p class="hbst chg">Your DM suggests changes${note ? `: ${note}` : "."} Change it and it goes back to them.</p>`;
+    return '<p class="hbst wait">Homebrew: waiting for your DM to approve it. Until then it does nothing.</p>';
+  };
   const open = new Set(["basics", "combat", "abilities"]);
   let hpMsg = "";
   let lastRoll = null, how = "normal", lastAtk = null;   // the roll bar: last result, advantage setting, last attack roll
@@ -151,7 +165,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
       ? `<div class="rcustom"><small>Bonuses from your race:</small>${ABIL.map(([k]) => `<label class="cf mini"><span>${k.toUpperCase()}</span><input type="number" inputmode="numeric" data-p="race.custom.${k}" data-t="num" data-min="-10" data-max="10" value="${Number(c.race.custom?.[k]) || 0}"></label>`).join("")}</div>` : "";
     return `<label class="cf racefield"><span>Race</span><select data-race aria-label="Race">${choose}${groups}<option value="custom" ${id === "custom" ? "selected" : ""}>Other (type your own)</option></select>
         ${id === "custom" ? `<input type="text" data-p="info.race" value="${esc(c.info.race)}" maxlength="40" placeholder="Your race" aria-label="Your race">` : ""}</label>
-      ${choices}${custom}`;
+      ${choices}${custom}${id === "custom" ? hbLine(c.race, raceNeedsOk(c.race)) : ""}`;
   };
   const raceChoices = (c, v) => {
     const picks = c.race.picks || {};
@@ -167,9 +181,10 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
   };
   /* Class features: what the class gives level by level, what it has left to spend, Rage, and rolls for the class's own dice. */
   const classBox = (c) => {
-    const cx = classEffects(c), cls = cx.cls;
-    if (!cls) return "";
-    const lv = cx.level, ab = effAbilities(c), res = classResources(c, ab), applied = classEffectText(cx, ab);
+    const list = classList(c).filter((e) => CLASS_FEATURES[e.cls]);
+    if (!list.length) return "";
+    const cx = classEffects(c), ab = effAbilities(c), res = classResources(c, ab), applied = classEffectText(cx, ab);
+    const lvOf = (n) => levelIn(c, n);
     const resRows = res.map((r) => (r.pool
       ? `<div class="resrow" data-res="${r.key}"><b>${esc(r.label)}</b> <span><b>${r.max - r.used}</b> of ${r.max} left</span>
           <input type="number" inputmode="numeric" min="1" max="${r.max}" value="${r.key === "hands" ? 5 : 1}" data-resamt aria-label="How many">
@@ -178,22 +193,30 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
       : `<div class="resrow" data-res="${r.key}"><b>${esc(r.label)}</b> <span>${r.unlimited ? "unlimited" : `<b>${r.max - r.used}</b> of ${r.max} left`}</span>
           <button type="button" class="btn small" data-act="ruse" ${!r.unlimited && r.used >= r.max ? "disabled" : ""}>Use one</button><button type="button" class="btn small ghost" data-act="rback" ${r.used ? "" : "disabled"}>Undo</button><small>back on a ${r.per} rest</small></div>`)).join("");
     const acts = [];
-    if (cls === "Barbarian") acts.push(`<button type="button" class="btn ${cx.raging ? "primary" : ""}" data-act="rage" aria-pressed="${cx.raging}">${cx.raging ? "End rage" : "Rage!"}</button>`);
-    if (cls === "Fighter") acts.push(`<button type="button" class="btn" data-act="wind">Second Wind: roll 1d10 + ${lv} and heal</button>`);
-    if (cls === "Rogue") acts.push(`<button type="button" class="btn" data-act="sneak">Roll Sneak Attack (${sneakDice(lv)})</button>`);
-    if (cls === "Paladin" && lv >= 2) acts.push(`<label class="cf smitelv"><span>Slot level</span><select data-smitelv>${[1, 2, 3, 4, 5].map((n) => `<option value="${n}">${n}</option>`).join("")}</select></label><button type="button" class="btn" data-act="smite">Roll Divine Smite</button>`);
-    if (cls === "Monk") acts.push(`<span class="hint">Martial arts die: ${martialDie(lv)}</span>`);
-    const list = CLASS_FEATURES[cls] || [];
-    return section("clsfeat", `${esc(cls)} features`, `${applied.length ? `<p class="rline"><b>Applied for you:</b> ${esc(applied.join("; "))}.</p>` : ""}
+    if (lvOf("Barbarian")) acts.push(`<button type="button" class="btn ${cx.raging ? "primary" : ""}" data-act="rage" aria-pressed="${cx.raging}">${cx.raging ? "End rage" : "Rage!"}</button>`);
+    if (lvOf("Fighter")) acts.push(`<button type="button" class="btn" data-act="wind">Second Wind: roll 1d10 + ${lvOf("Fighter")} and heal</button>`);
+    if (lvOf("Rogue")) acts.push(`<button type="button" class="btn" data-act="sneak">Roll Sneak Attack (${sneakDice(lvOf("Rogue"))})</button>`);
+    if (lvOf("Paladin") >= 2) acts.push(`<label class="cf smitelv"><span>Slot level</span><select data-smitelv>${[1, 2, 3, 4, 5].map((n) => `<option value="${n}">${n}</option>`).join("")}</select></label><button type="button" class="btn" data-act="smite">Roll Divine Smite</button>`);
+    if (lvOf("Monk")) acts.push(`<span class="hint">Martial arts die: ${martialDie(lvOf("Monk"))}</span>`);
+    const lists = list.map((e) => `${list.length > 1 ? `<h4 class="gh">${esc(e.cls)} ${e.level}</h4>` : ""}<dl class="rtraits sfeat">${CLASS_FEATURES[e.cls].map(([l, n, t, auto]) => `<dt class="${l > e.level ? "later" : ""}">Level ${l} · ${esc(n)}${auto ? ' <small class="auto">applied automatically</small>' : ""}${l > e.level ? " <small>(not yet)</small>" : ""}</dt><dd class="${l > e.level ? "later" : ""}">${esc(t)}</dd>`).join("")}</dl>`).join("");
+    return section("clsfeat", list.length > 1 ? "Class features" : `${esc(list[0].cls)} features`, `${applied.length ? `<p class="rline"><b>Applied for you:</b> ${esc(applied.join("; "))}.</p>` : ""}
       ${acts.length ? `<div class="clsacts">${acts.join("")}</div>` : ""}
       ${res.length ? `<div class="reslist">${resRows}</div><div class="atkbtns"><button type="button" class="btn small" data-act="srest">Short rest</button><button type="button" class="btn small" data-act="lrest" title="Everything comes back, and a rage ends">Long rest</button></div>` : ""}
-      <dl class="rtraits sfeat">${list.map(([l, n, t, auto]) => `<dt class="${l > lv ? "later" : ""}">Level ${l} · ${esc(n)}${auto ? ' <small class="auto">applied automatically</small>' : ""}${l > lv ? " <small>(not yet)</small>" : ""}</dt><dd class="${l > lv ? "later" : ""}">${esc(t)}</dd>`).join("")}</dl>
-      <p class="hint">Short summaries, not the book's wording.</p>`);
+      ${lists}<p class="hint">Short summaries, not the book's wording. Each class's features follow its own level.</p>`);
   };
   /* Feats: add them from the list; their choices appear under each one, and what they change is worked out from them. */
   const featsBox = (c) => {
     const list = c.feats || [], level = Math.max(1, Math.min(20, Number(c.info.level) || 1));
     const rows = list.map((inst) => {
+      if (inst.fid === "custom") {   // a homebrew feat: the player writes it; its +1 counts once the DM approves (if they must)
+        const k = [].concat(inst.picks?.asi || [])[0] || "", applied = featApplied(c, inst);
+        return `<div class="featrow" data-fi="${inst.id}"><div class="gname"><b>${esc(inst.name || "Homebrew feat")}</b><small>homebrew</small></div>
+          <div class="cgrid"><label class="cf"><span>Name</span><input type="text" data-fcustom="name" value="${esc(inst.name || "")}" maxlength="60"></label>
+          <label class="cf"><span>+1 to an ability (optional)</span><select data-fc="${inst.id}:asi:0"><option value="">None</option>${ABK.map((a) => `<option value="${a}" ${k === a ? "selected" : ""}>${ABIL_NAMES[a]}</option>`).join("")}</select></label></div>
+          <label class="cf"><span>What it does</span><textarea data-fcustom="text" rows="2" maxlength="400">${esc(inst.text || "")}</textarea></label>
+          ${hbLine(inst, true)}${applied.length ? `<p class="rline"><b>Applied:</b> ${esc(applied.join("; "))}</p>` : ""}
+          <div class="atkbtns"><button class="btn small ghost" type="button" data-act="fdel">Remove</button></div></div>`;
+      }
       const f = featById(inst.fid);
       if (!f) return "";
       const picks = inst.picks || {}, applied = featApplied(c, inst);
@@ -210,19 +233,21 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     }).join("");
     const opts = FEAT_GROUPS.map((g) => `<optgroup label="${esc(g.label)}">${FEATS.filter((f) => f.group === g.id).map((f) => `<option value="${f.id}" ${!f.repeat && list.some((i) => i.fid === f.id) ? "disabled" : ""}>${esc(f.name)}</option>`).join("")}</optgroup>`).join("");
     return section("feats", `Feats${list.length ? ` (${list.length})` : ""}`, `<div class="featlist">${rows || '<p class="hint">No feats yet.</p>'}</div>
-      <label class="cf featadd"><span>Add a feat</span><select data-featadd><option value="">Choose a feat…</option>${opts}</select></label>
+      <label class="cf featadd"><span>Add a feat</span><select data-featadd><option value="">Choose a feat…</option><option value="custom">Homebrew feat (your own)…</option>${opts}</select></label>
       <p class="hint">Short summaries, not the book's wording. What a feat changes in numbers is applied for you; the rest is yours to use.</p>`);
   };
   /* What the subclass gives, level by level: features not reached yet are shown dimmed, and the ones that change numbers are applied. */
   const subBox = (c) => {
-    const sx = subclassEffects(c);
-    if (!sx.sub) return "";
-    const list = subclassFeatures(sx.cls, sx.sub), applied = subclassEffectText(sx);
-    const body = !list ? `<p class="hint">The features of ${esc(sx.sub)} aren't listed here (it's from Unearthed Arcana or another publisher). Add them under Features.</p>`
-      : `${applied.length ? `<p class="rline"><b>Applied for you:</b> ${esc(applied.join("; "))}.</p>` : ""}
-        <dl class="rtraits sfeat">${list.map(([lv, name, text, auto]) => `<dt class="${lv > sx.level ? "later" : ""}">Level ${lv} · ${esc(name)}${auto ? ' <small class="auto">applied automatically</small>' : ""}${lv > sx.level ? ' <small>(not yet)</small>' : ""}</dt><dd class="${lv > sx.level ? "later" : ""}">${esc(text)}</dd>`).join("")}</dl>
-        <p class="hint">Short summaries, not the book's wording.</p>`;
-    return section("subfeat", `${esc(sx.sub)} features`, body);
+    const sx = subclassEffects(c), subs = classList(c).filter((e) => e.sub);
+    if (!subs.length) return "";
+    const applied = subclassEffectText(sx);
+    const body = subs.map((e) => {
+      const list = e.known ? subclassFeatures(e.cls, subclassNamed(e.cls, e.sub)) : null;
+      const head = subs.length > 1 ? `<h4 class="gh">${esc(e.sub)} (${esc(e.cls)} ${e.level})</h4>` : "";
+      if (!list) return `${head}<p class="hint">The features of ${esc(e.sub)} aren't listed here (it's from Unearthed Arcana or another publisher, or your own). Add them under Features.</p>`;
+      return `${head}<dl class="rtraits sfeat">${list.map(([lv, name, text, auto]) => `<dt class="${lv > e.level ? "later" : ""}">Level ${lv} · ${esc(name)}${auto ? ' <small class="auto">applied automatically</small>' : ""}${lv > e.level ? ' <small>(not yet)</small>' : ""}</dt><dd class="${lv > e.level ? "later" : ""}">${esc(text)}</dd>`).join("")}</dl>`;
+    }).join("");
+    return section("subfeat", subs.length > 1 ? "Subclass features" : `${esc(subs[0].sub)} features`, `${applied.length ? `<p class="rline"><b>Applied for you:</b> ${esc(applied.join("; "))}.</p>` : ""}${body}<p class="hint">Short summaries, not the book's wording.</p>`);
   };
   /* What the race gives: worked out from the race itself, so it is always right and can't go stale. */
   const raceBox = (c, v) => {
@@ -274,8 +299,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
 
     const rv = raceView(c);
     const basics = `<div class="cgrid">
-      ${classFields(i)}
-      ${number("Level", "info.level", i.level, 1, 20)}
+      ${classesField(c)}
       ${raceField(c)}
       ${text("Background", "info.background", i.background, 'maxlength="40"')}
       ${text("Alignment", "info.alignment", i.alignment, 'maxlength="40"')}
@@ -338,17 +362,18 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     const fxNow = gearEffects(c);
     const gearRows = (c.gear || []).map((g) => {
       const head = `<div class="gname"><b>${esc(g.name)}</b>${g.from ? '<small class="gfrom">from your DM</small>' : ""}<small>${esc(gearSummary(g))}</small>${g.note ? `<small>${esc(g.note)}</small>` : ""}</div>`;
-      if (g.kind !== "weapon") return `<div class="gearrow" data-gid="${g.id}">${head}<div class="gnums"><label class="check"><input type="checkbox" data-gequip ${g.equipped !== false ? "checked" : ""}> Equipped</label></div>
+      if (g.kind !== "weapon") return `<div class="gearrow" data-gid="${g.id}">${head}${hbLine(g, gearNeedsOk(g))}<div class="gnums"><label class="check"><input type="checkbox" data-gequip ${g.equipped !== false ? "checked" : ""}> Equipped</label></div>
         <div class="atkbtns">${g.from ? "" : '<button class="btn small ghost" type="button" data-act="gedit">Edit</button>'}</div></div>`;
       const a = gearAttack(c, g);
       const own = g.from ? `<label class="check"><input type="checkbox" data-gprof ${g.prof !== false ? "checked" : ""}> Proficient</label>
         <select data-gabil aria-label="Attack ability"><option value="">Ability: automatic (${a.abil.toUpperCase()})</option>${ABK.map((k) => `<option value="${k}" ${g.abil === k ? "selected" : ""}>${ABIL_NAMES[k]}</option>`).join("")}</select>` : "";
-      return `<div class="gearrow" data-gid="${g.id}">${head}
+      const live = hbActive(g) ? "" : " disabled";   // (homebrew waiting for the DM can't be used yet)
+      return `<div class="gearrow" data-gid="${g.id}">${head}${hbLine(g, gearNeedsOk(g))}
         <div class="gnums"><b>${esc(a.bonusText)}</b> to hit · <b>${esc(a.shown)}</b>${a.vers ? ` <small>(${esc(a.vers)})</small>` : ""}${a.mastery ? ` <small title="${esc(MASTERY[a.mastery][1])}">· ${MASTERY[a.mastery][0]}</small>` : ""}${own ? `<div class="gown">${own}</div>` : ""}
           ${riderBox(c, g)}
           ${a.power ? `<div class="gown"><button type="button" class="btn small" data-act="gpower" aria-pressed="${a.power.on}" title="${esc(a.power.feat)}: take −5 to hit for +10 damage">${esc(a.power.feat)} −5/+10: ${a.power.on ? "on" : "off"}</button></div>` : ""}</div>
-        <div class="atkbtns"><button class="rollbtn" type="button" data-act="gatk">Attack</button><button class="rollbtn" type="button" data-act="gdmg">Damage</button>
-          ${onUse ? '<button class="rollbtn use" type="button" data-act="guse" title="Choose who to attack, and the dice roll themselves">On a target…</button>' : ""}
+        <div class="atkbtns"><button class="rollbtn" type="button" data-act="gatk"${live}>Attack</button><button class="rollbtn" type="button" data-act="gdmg"${live}>Damage</button>
+          ${onUse ? `<button class="rollbtn use" type="button" data-act="guse" title="Choose who to attack, and the dice roll themselves"${live}>On a target…</button>` : ""}
           ${g.from ? "" : '<button class="btn small ghost" type="button" data-act="gedit">Edit</button>'}</div></div>`;
     }).join("");
     const weaponsAll = `<div class="gearlist">${gearRows || '<p class="hint">No weapons, shields or foci yet.</p>'}</div>
@@ -461,9 +486,85 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     announce({ label: label + tag, total: r.total, detail: r.detail, nat: r.nat, kind: key === "init" ? "initiative" : "check", key });
   }
 
+  /* ----- classes: one row per class (subclass and level), and adding another (multiclassing) by the campaign's rules ----- */
+  const approvedClasses = (c) => (c.requests || []).filter((r) => r.kind === "multiclass" && r.status === "approved").map((r) => r.cls);
+  const otherOpen = new Set();   // "Other (type your own)" chosen, box still empty: "cls:0", "sub:1"...
+  function classEdit(el, evType) {
+    const i = Number(el.dataset.i), f = el.dataset.mc;
+    const msg = (t) => { const m = root.querySelector("[data-mcmsg]"); if (m) m.innerHTML = t || ""; };
+    if (el.dataset.mcnew !== undefined) {   // multiclassing
+      const cls = el.value;
+      if (!cls) return;
+      const c = charOf(store.view), chk = canAddClass(c, effAbilities(c), cls, rulesNow() || {}, approvedClasses(c));
+      if (!chk.ok) {
+        const asked = (c.requests || []).find((r) => r.kind === "multiclass" && r.cls === cls);
+        msg(`${esc(chk.problems.join(" "))}${chk.askable && rulesNow() ? (asked ? ` <b>${asked.status === "vetoed" ? `Your DM said no${asked.note ? `: ${esc(asked.note)}` : "."}` : "You've asked your DM."}</b>` : ` <button type="button" class="btn small" data-act="mcask" data-cls="${esc(cls)}">Ask your DM</button>`) : ""}`);
+        el.value = "";
+        return;
+      }
+      store.mutate((d) => { const ch = charOf(d); setClasses(ch, [...classList(ch), { cls, sub: "", level: 1 }]); }, { key: "c:classes", delay: 150 });
+      tell(`${cls} 1 added: their character level is now ${totalLevel(charOf(store.view))}.`);
+      render(true);
+      return;
+    }
+    if (f === "level" && evType !== "change") return;   // (wait until they've finished typing the number)
+    store.mutate((d) => {
+      const ch = charOf(d), list = classList(ch);
+      if (!list.length) list.push({ cls: "", sub: "", level: Number(ch.info.level) || 1 });
+      const e = list[i];
+      if (!e) return;
+      if (f === "cls") {
+        if (el.value === "__other") { otherOpen.add(`cls:${i}`); e.cls = list.length > 1 ? "Homebrew class" : ""; } else { otherOpen.delete(`cls:${i}`); e.cls = el.value; }
+        if (!classNamed(e.cls) || !subclassNamed(e.cls, e.sub)) e.sub = "";
+      }
+      if (f === "clstext") e.cls = el.value.trim().slice(0, 40);
+      if (f === "sub") { if (el.value === "__other") { otherOpen.add(`sub:${i}`); e.sub = ""; } else { otherOpen.delete(`sub:${i}`); e.sub = el.value; } }
+      if (f === "subtext") e.sub = el.value.trim().slice(0, 60);
+      if (f === "level") e.level = Math.max(1, Math.min(20, Math.round(Number(el.value) || 1)));
+      if (!list.some((x) => x.cls)) { if (f === "level") ch.info.level = e.level; return; }   // (no class chosen yet: just the level)
+      setClasses(ch, list);
+    }, { key: `c:classes:${i}:${f}`, delay: 250 });
+    if (f === "sub" && el.value && el.value !== "__other") open.add("subfeat");   // show what the subclass gives
+    if (f === "cls" && CLASS_FEATURES[el.value]) open.add("clsfeat");
+    if (f === "cls" || f === "sub" || f === "level") render(true);
+  }
+  function classListAct(act, b) {
+    if (act === "mcdel") {
+      const i = Number(b.dataset.i);
+      if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Remove it?"; setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = "Remove"; } }, 3000); return; }
+      store.mutate((d) => { const ch = charOf(d), list = classList(ch); list.splice(i, 1); setClasses(ch, list); }, { key: "c:classes", delay: 150 });
+      render(true);
+      return;
+    }
+    const cls = b.dataset.cls;   // ask the DM to allow a class without the minimums
+    store.mutate((d) => { const ch = charOf(d); ch.requests = (ch.requests || []).filter((r) => !(r.kind === "multiclass" && r.cls === cls)); ch.requests.push({ id: Math.random().toString(36).slice(2, 10), kind: "multiclass", cls, status: "pending", t: Date.now() }); }, { key: "c:requests", delay: 150 });
+    const m = root.querySelector("[data-mcmsg]"); if (m) m.textContent = `Asked your DM about taking ${cls}.`;
+  }
+  const classesField = (c) => {
+    const list = classList(c), rules = rulesNow(), ab = effAbilities(c), shown = list.length ? list : [{ cls: "", sub: "", level: Number(c.info.level) || 1, known: false }];
+    const rows = shown.map((e, i) => {
+      const known = otherOpen.has(`cls:${i}`) ? "" : classNamed(e.cls), subKnown = known ? subclassNamed(known, e.sub) : "";   // (Other chosen: a class of their own from now)
+      const otherCls = (!!e.cls && !known) || otherOpen.has(`cls:${i}`), otherSub = (!!e.sub && !subKnown) || otherOpen.has(`sub:${i}`);
+      const clsSel = `<select data-mc="cls" data-i="${i}" aria-label="Class"><option value="" ${e.cls || otherCls ? "" : "selected"}>Choose…</option>${CLASS_LIST.map((n) => `<option value="${n}" ${n === known ? "selected" : ""}>${n}</option>`).join("")}<option value="__other" ${otherCls ? "selected" : ""}>Other (type your own)</option></select>${otherCls ? `<input type="text" data-mc="clstext" data-i="${i}" value="${esc(classNamed(e.cls) ? "" : e.cls)}" maxlength="40" placeholder="Your class" aria-label="Your class">` : ""}`;
+      const subSel = known
+        ? `<select data-mc="sub" data-i="${i}" aria-label="Subclass"><option value="">None yet</option>${SUBCLASSES[known].map(([n, src]) => `<option value="${esc(n)}" ${n === subKnown ? "selected" : ""}>${esc(n)}${src ? ` (${esc(src)})` : ""}</option>`).join("")}<option value="__other" ${otherSub ? "selected" : ""}>Other (type your own)</option></select>${otherSub ? `<input type="text" data-mc="subtext" data-i="${i}" value="${esc(subKnown ? "" : e.sub)}" maxlength="60" placeholder="Your subclass" aria-label="Your subclass">` : ""}`
+        : `<input type="text" data-mc="subtext" data-i="${i}" value="${esc(e.sub)}" maxlength="60" placeholder="Subclass (optional)" aria-label="Subclass">`;
+      return `<div class="mcrow" data-i="${i}"><label class="cf"><span>Class</span>${clsSel}</label><label class="cf"><span>Subclass</span>${subSel}</label>
+        <label class="cf mclv"><span>Level</span><input type="number" inputmode="numeric" min="1" max="20" data-mc="level" data-i="${i}" value="${e.level}"></label>
+        ${list.length > 1 ? `<button type="button" class="btn small ghost" data-act="mcdel" data-i="${i}" title="Remove this class">Remove</button>` : ""}</div>${c.classes?.[i] && classNeedsOk(c.classes[i]) ? hbLine(c.classes[i], true) : ""}`;
+    }).join("");
+    const canMc = list.length && rules?.multiclass !== false;
+    const options = canMc ? CLASS_LIST.filter((n) => !list.some((e) => e.cls === n)).map((n) => { const ok = canAddClass(c, ab, n, rules || {}, approvedClasses(c)).ok; return `<option value="${n}">${n}${ok ? "" : ` (needs ${prereqText(n)})`}</option>`; }).join("") : "";
+    return `<div class="mcbox">${rows}<p class="mctotal">Character level <b>${totalLevel(c)}</b>${list.length > 1 ? ` · ${esc(whoText(c))}` : ""}</p>
+      ${canMc ? `<label class="cf mcadd"><span>Multiclass</span><select data-mcnew aria-label="Add a class"><option value="">Add a class…</option>${options}</select></label>` : list.length && rules?.multiclass === false ? '<p class="hint">Multiclassing is turned off in this campaign.</p>' : ""}
+      ${(c.requests || []).map((q) => `<p class="hbst ${q.status === "approved" ? "ok" : q.status === "pending" ? "wait" : q.status === "vetoed" ? "no" : "chg"}">You asked your DM about taking ${esc(q.cls)}: ${q.status === "approved" ? "approved, you can add it" : q.status === "pending" ? "waiting for an answer" : q.status === "vetoed" ? "no" : "they suggest something else"}${q.note ? ` (${esc(q.note)})` : ""}.</p>`).join("")}
+      <p class="msg" data-mcmsg role="status"></p></div>`;
+  };
+
   /* ----- class features: spending resources, resting, raging, and the class's own rolls ----- */
   function classAct(act, b) {
     const c = charOf(store.view), cx = classEffects(c), lv = cx.level, key = b.closest("[data-res]")?.dataset.res;
+    const lvIn = (n) => levelIn(c, n) || lv;   // (a class's own level)
     const res = classResources(c, effAbilities(c)), r = res.find((x) => x.key === key);
     const amt = Math.max(1, Math.round(Number(b.closest("[data-res]")?.querySelector("[data-resamt]")?.value) || 1));
     const mut = (fn) => store.mutate((d) => fn(charOf(d)), { key: "c:cls", delay: 150 });
@@ -482,20 +583,20 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
       const rr = res.find((x) => x.key === "rage");
       if (!rr || (!rr.unlimited && rr.used >= rr.max)) { tell("No rages left until a long rest."); return; }
       mut((ch) => { spend(ch, "rage", 1); ch.cls.raging = true; });
-      tell(`Raging! +${rageDamage(lv)} damage on Strength melee weapon attacks, half damage from bludgeoning, piercing and slashing, and advantage on Strength checks and saves.`);
+      tell(`Raging! +${rageDamage(lvIn("Barbarian"))} damage on Strength melee weapon attacks, half damage from bludgeoning, piercing and slashing, and advantage on Strength checks and saves.`);
       return;
     }
     if (act === "srest" || act === "lrest") { mut((ch) => rest(ch, act === "lrest" ? "long" : "short")); tell(act === "lrest" ? "Long rest: everything is back." : "Short rest: short-rest uses are back."); return; }
     if (act === "wind") {
       const w = res.find((x) => x.key === "wind");
       if (!w || w.used >= w.max) { tell("Second Wind is used until a short rest."); return; }
-      const got = roll(`1d10+${lv}`, "Second Wind", "heal");
+      const got = roll(`1d10+${lvIn("Fighter")}`, "Second Wind", "heal");
       if (!got) return;
       mut((ch) => spend(ch, "wind", 1));
       if (hp) { const h = hp.get(); if (h.maxHp != null) Promise.resolve(hp.set(Math.min(h.maxHp, (h.hp ?? 0) + got.total), null)).then((m) => { hpMsg = `Second Wind: healed ${got.total}.${m ? " " + m : ""}`; refresh(); }); }
       return;
     }
-    if (act === "sneak") { roll(sneakDice(lv), "Sneak Attack"); return; }
+    if (act === "sneak") { roll(sneakDice(lvIn("Rogue")), "Sneak Attack"); return; }
     if (act === "smite") {
       const s = Number(root.querySelector("[data-smitelv]")?.value) || 1;
       roll(`${Math.min(5, 1 + s)}d8`, `Divine Smite (level ${s} slot)`);
@@ -631,6 +732,12 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
 
   const onEdit = (e) => {
     const el = e.target;
+    if (el.dataset.mc !== undefined || el.dataset.mcnew !== undefined) { classEdit(el, e.type); return; }   // the classes
+    if (el.dataset.fcustom) {   // a homebrew feat's name or text
+      const id = el.closest("[data-fi]")?.dataset.fi, f = el.dataset.fcustom;
+      store.mutate((d) => { const inst = (charOf(d).feats || []).find((x) => x.id === id); if (inst) inst[f] = el.value.slice(0, f === "name" ? 60 : 400); }, { key: `c:fcustom:${id}:${f}`, delay: 500 });
+      return;
+    }
     if (el.dataset.featadd !== undefined) {   // adding a feat
       const v = el.value;
       if (v) { store.mutate((d) => addFeat(charOf(d), v), { key: "c:feats", delay: 150 }); open.add("feats"); }
@@ -703,7 +810,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     }
   };
   root.addEventListener("input", (e) => { if (e.target.type !== "checkbox" && e.target.tagName !== "SELECT") onEdit(e); });
-  root.addEventListener("change", (e) => { if (e.target.type === "checkbox" || e.target.tagName === "SELECT") onEdit(e); });
+  root.addEventListener("change", (e) => { if (e.target.type === "checkbox" || e.target.tagName === "SELECT" || e.target.dataset?.mc === "level") onEdit(e); });
 
   root.addEventListener("click", (e) => {
     const rb = e.target.closest("[data-roll]");
@@ -714,6 +821,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null 
     if (!b) return;
     const act = b.dataset.act;
     if (act === "fdel" || act === "fhp") { featAct(act, b); return; }
+    if (act === "mcdel" || act === "mcask") { classListAct(act, b); return; }
     if (["ruse", "rback", "rspend", "rheal", "rage", "srest", "lrest", "wind", "sneak", "smite"].includes(act)) { classAct(act, b); return; }
     if (act === "gpower") {   // Sharpshooter's or Great Weapon Master's −5/+10, on or off for this weapon
       const gid = b.closest("[data-gid]")?.dataset.gid;

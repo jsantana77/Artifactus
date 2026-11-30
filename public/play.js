@@ -549,7 +549,7 @@ function bindStore() {
   store = new SheetStore(room, me, auth());
   store.subscribe(() => { if (store.status === "auth") logout("Your login changed, so please sign in again."); else { queueMicrotask(syncMyGear); queueMicrotask(syncOA); } });   // (gear the DM gave follows once the sheet is loaded)
   for (const [sel, mount, opts] of [
-    ["#charBody", mountChar, { hp: hpOpts, onRoll: sheetRoll, onUse: (a) => useAction("attack", a) }],
+    ["#charBody", mountChar, { hp: hpOpts, onRoll: sheetRoll, onUse: (a) => useAction("attack", a), rules: () => st?.rules || {} }],
     ["#spellBody", mountBook, { canEdit: true, library, onCast: (sp) => useAction("spell", sp) }],
     ["#noteBody", mountNotes, { canEdit: true }],
   ]) {

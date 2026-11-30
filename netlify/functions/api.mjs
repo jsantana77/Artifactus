@@ -63,6 +63,8 @@ import { ridersFor, smiteDice } from "../../public/riders.js";
 import { subclassEffects } from "../../public/subeffects.js";
 import { cleanFeats, featTotals } from "../../public/feats.js";
 import { classEffects, cleanCls } from "../../public/classfeatures.js";
+import { cleanClasses } from "../../public/multiclass.js";
+import { cleanHb, cleanRequests, protectHomebrew, hbActive } from "../../public/homebrew.js";
 import { getStore } from "@netlify/blobs";
 import { parseDefenses, classifySpell, resolveAction, summarize, pcFromSheet, parseBonus, parseDamageText, parseAc, parseSaveList, modOf } from "../../public/actionrules.js";
 
@@ -200,10 +202,12 @@ function cleanRace(r) {
   }
   const custom = {};
   if (id === "custom") for (const k of ABIL) { const n = num(r?.custom?.[k], -10, 10, 0); if (n) custom[k] = n; }
-  return { id, picks, custom };
+  const hb = cleanHb(r?.hb);
+  return { id, picks, custom, ...(hb ? { hb } : {}) };
 }
 
 function cleanChar(c) {
+  const mcl = cleanClasses(c?.classes);   // several classes: the first is the main one, the levels add up
   c = c && typeof c === "object" ? c : {};
   const info = c.info || {}, ab = c.abilities || {}, sv = c.saves || {}, sk = c.skills || {};
   const cb = c.combat || {}, tx = c.text || {}, co = c.coins || {};
@@ -213,12 +217,14 @@ function cleanChar(c) {
   for (const k of SKILL_KEYS) { const v = num(sk[k], 0, 2, 0); if (v) skills[k] = v; }
   return {
     race: cleanRace(c.race),
+    classes: mcl,
+    requests: cleanRequests(c.requests),
     gear: cleanGearList(c.gear),
     feats: cleanFeats(c.feats),
     cls: cleanCls(c.cls),
     info: {
-      class: str(info.class, 40), subclass: str(info.subclass, 60), race: str(info.race, 40), background: str(info.background, 40),
-      alignment: str(info.alignment, 40), player: str(info.player, 40), xp: str(info.xp, 20), level: num(info.level, 1, 20, 1),
+      class: mcl.length ? mcl[0].cls : str(info.class, 40), subclass: mcl.length ? mcl[0].sub : str(info.subclass, 60), race: str(info.race, 40), background: str(info.background, 40),
+      alignment: str(info.alignment, 40), player: str(info.player, 40), xp: str(info.xp, 20), level: mcl.length ? Math.min(20, mcl.reduce((t, e) => t + e.level, 0)) : num(info.level, 1, 20, 1),
     },
     abilities, saves, skills,
     combat: {
@@ -707,6 +713,7 @@ export default async (req) => {
         if (text.length > 400000) return fail(413, "That sheet is too large.");
         if (Number(body.rev || 0) !== (cur.rev || 0)) return reply({ error: "Changed elsewhere.", current: cur }, 409);
         const out = { ...cleanSheet(body.sheet || {}), rev: (cur.rev || 0) + 1 };
+        protectHomebrew(cur.char, out.char, { homebrew: true });   // (in their library: a DM's decisions stand, and changes wait for one)
         await store.setJSON(charKey(id), { ...out, name: raw?.name || a.characters.find((x) => x.id === id).name });
         return reply({ sheet: out });
       }
@@ -1028,6 +1035,7 @@ export default async (req) => {
           const g = a ? null : (sheet.char.gear || []).find((x) => x.id === cleanId(b.ref) && x.kind === "weapon");
           if (!a && !g) return fail(400, "That attack isn't on the character sheet.");
           if (g) {   // a weapon from the gear list: worked out here from the sheet, the same way the sheet shows it
+            if (!hbActive(g)) return fail(409, "Your DM hasn't approved that weapon yet.");
             const ga = gearAttack(sheet.char, g);
             action = { type: "attack", name: ga.name, bonus: ga.bonus, damage: parseDamageText(ga.damage) };
           } else {
@@ -1188,6 +1196,7 @@ export default async (req) => {
       if (!state?.ents?.some((x) => x.id === pid && x.type === "pc")) return fail(400, "Pick one of the player characters.");
       if (Number(body.rev || 0) !== (cur.rev || 0)) return reply({ error: "Changed elsewhere.", current: cur }, 409);
       const out = { ...cleanSheet(body.sheet || {}), rev: (cur.rev || 0) + 1 };
+      if (!(await isDm(req.headers.get("x-pin")))) protectHomebrew(cur.char, out.char, state.rules);   // only the DM decides on homebrew
       await store.setJSON(key, raw?.name ? { ...out, name: raw.name } : out);
       return reply({ sheet: out });
     }

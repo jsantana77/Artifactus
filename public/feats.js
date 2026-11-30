@@ -1,3 +1,4 @@
+import { cleanHb, hbActive } from "./homebrew.js";
 import { classEffects } from "./classfeatures.js";
 /* Feats: the 2024 Player's Handbook (origin, general, fighting style, epic boons), the 2014 Player's Handbook, Tasha's, Xanathar's
    racial feats and Fizban's dragon gifts. Short summaries in plain words, not the books' text. Nothing here touches a page, and it
@@ -243,6 +244,10 @@ function cleanPicks(f, p) {
 }
 export function cleanFeats(list) {
   return (Array.isArray(list) ? list : []).slice(0, 24).map((i) => {
+    if (i?.fid === "custom") {   // a homebrew feat
+      const k = asList(i.picks?.asi)[0], h = cleanHb(i.hb);
+      return { id: idOk(i.id) || Math.random().toString(36).slice(2, 10), fid: "custom", name: String(i.name || "").trim().slice(0, 60) || "Homebrew feat", text: String(i.text || "").slice(0, 400), picks: { asi: ABN[k] ? [k] : [] }, ...(h ? { hb: h } : {}) };
+    }
     const f = BY_ID[i?.fid];
     return f ? { id: idOk(i.id) || Math.random().toString(36).slice(2, 10), fid: f.id, picks: cleanPicks(f, i.picks) } : null;
   }).filter(Boolean);
@@ -280,7 +285,10 @@ function applyOne(out, f, picks) {
 }
 export function featTotals(c) {
   const out = empty();
-  for (const i of Array.isArray(c?.feats) ? c.feats : []) { const f = BY_ID[i?.fid]; if (f) applyOne(out, f, i.picks); }
+  for (const i of Array.isArray(c?.feats) ? c.feats : []) {
+    if (i?.fid === "custom") { const k = asList(i.picks?.asi)[0]; if (ABN[k] && hbActive(i)) out.asi[k] = (out.asi[k] || 0) + 1; continue; }   // a homebrew feat, once approved
+    const f = BY_ID[i?.fid]; if (f) applyOne(out, f, i.picks);
+  }
   return out;
 }
 /* Saving throw proficiencies, including Resilient's. */
@@ -292,6 +300,7 @@ export const effSaves = (c) => {
 
 /* What one feat is doing, in words, for the sheet. */
 export function featApplied(c, inst) {
+  if (inst?.fid === "custom") { const k = asList(inst.picks?.asi)[0]; return ABN[k] && hbActive(inst) ? [`+1 ${ABN[k]}`] : []; }
   const f = BY_ID[inst?.fid];
   if (!f) return [];
   const o = empty();
@@ -318,6 +327,7 @@ export function featApplied(c, inst) {
 
 /* ---------- changing them (these change the character they're given) ---------- */
 export function addFeat(c, fid) {
+  if (fid === "custom") { c.feats = Array.isArray(c.feats) ? c.feats : []; if (c.feats.length < 24) c.feats.push({ id: Math.random().toString(36).slice(2, 10), fid: "custom", name: "Homebrew feat", text: "", picks: {} }); return; }
   const f = BY_ID[fid];
   if (!f) return;
   c.feats = Array.isArray(c.feats) ? c.feats : [];
@@ -330,7 +340,9 @@ export function removeFeat(c, id) {
   if (i >= 0) c.feats.splice(i, 1);
 }
 export function setFeatPick(c, id, key, i, value) {
-  const inst = (c.feats || []).find((x) => x.id === id), f = inst && BY_ID[inst.fid], ch = f?.choices.find((x) => x.key === key);
+  const own = (c.feats || []).find((x) => x.id === id);
+  if (own?.fid === "custom") { if (key === "asi") own.picks = { asi: ABN[value] ? [value] : [] }; return; }   // a homebrew feat's +1
+  const inst = own, f = inst && BY_ID[inst.fid], ch = f?.choices.find((x) => x.key === key);
   if (!ch) return;
   inst.picks ||= {};
   if (ch.kind === "opt") { inst.picks[key] = value; return; }

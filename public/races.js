@@ -1,3 +1,4 @@
+import { hbActive } from "./homebrew.js";
 import { classEffects } from "./classfeatures.js";
 import { featTotals } from "./feats.js";
 /* Races (2014 rules and later books) and species (2024 rules): what each one gives a character, and the functions that work out
@@ -175,7 +176,7 @@ export function raceView(c) {
   if (!r || !r.id) return null;
   if (r.id === "custom") {
     const asi = {};
-    for (const k of ABK) { const n = intIn(r.custom?.[k], -10, 10); if (n) asi[k] = n; }
+    if (hbActive(r)) for (const k of ABK) { const n = intIn(r.custom?.[k], -10, 10); if (n) asi[k] = n; }   // (once the DM approves, if they must)
     return { id: "custom", custom: true, e: null, name: String(c.info?.race || "").trim() || "Custom race", src: "", asi, skills: {}, res: [], traits: [], hp: 0, note: "" };
   }
   const e = BY_ID[r.id];

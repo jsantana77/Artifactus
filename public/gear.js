@@ -1,3 +1,4 @@
+import { cleanHb, hbActive } from "./homebrew.js";
 import { classEffects } from "./classfeatures.js";
 import { featTotals } from "./feats.js";
 import { subclassEffects } from "./subeffects.js";
@@ -86,7 +87,7 @@ const DICE = /^\d{1,2}d\d{1,3}$/i;
 const str = (v, n) => String(v ?? "").slice(0, n);
 const int = (v, lo, hi, d = 0) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
 const idOk = (v) => String(v ?? "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24);   // (letters and digits only, like the server's ids)
-export function cleanGear(g) {
+function cleanGear0(g) {
   const kind = ["weapon", "shield", "focus"].includes(g?.kind) ? g.kind : "weapon";
   const out = { id: idOk(g?.id) || Math.random().toString(36).slice(2, 10), from: idOk(g?.from), kind, base: "", name: str(g?.name, 60).trim(), magic: int(g?.magic, 0, 3), note: str(g?.note, 200) };
   if (kind === "weapon") {
@@ -110,6 +111,11 @@ export function cleanGear(g) {
   }
   if (!out.name) out.name = defaultName(out);
   return out;
+}
+export function cleanGear(g) {
+  const o = cleanGear0(g), h = o && cleanHb(g?.hb);
+  if (h) o.hb = h;   // (the DM's decision on homebrew)
+  return o;
 }
 export const cleanGearList = (list) => (Array.isArray(list) ? list : []).slice(0, 30).map(cleanGear);
 
@@ -162,6 +168,7 @@ export function gearAttack(c, g) {
 export function gearEffects(c) {
   const out = { ac: 0, acFrom: "", spellAtk: 0, spellDc: 0, focusFrom: "" };
   for (const g of c?.gear || []) {
+    if (!hbActive(g)) continue;   // homebrew waiting for the DM (or turned down) does nothing
     if (g.equipped === false) continue;
     if (g.kind === "shield") { const v = 2 + (Number(g.magic) || 0); if (v > out.ac) { out.ac = v; out.acFrom = g.name; } }
     if (g.kind === "focus" && g.magic > 0) {

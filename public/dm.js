@@ -1,3 +1,6 @@
+import { homebrewItems, hbState, decide } from "./homebrew.js";
+import { classList, setClasses, canAddClass, prereqText, mcSlots, hitDiceText } from "./multiclass.js";
+import { CLASS_LIST } from "./subclasses.js";
 import { areaFrom } from "./aoe.js";
 import { placeArea } from "./aoeui.js";
 import { oaTriggers, engagedIds, reachFromAttacks, sideOf } from "./engage.js";
@@ -1385,7 +1388,7 @@ function renderParty() {
       box.appendChild(el);
       mountBook(el.querySelector(".book"), store, { canEdit: true, library });
       // hit points live on the token, so the sheet's HP box reads and writes the token directly
-      const charApi = mountChar(el.querySelector(".csheet"), store, { hp: {
+      const charApi = mountChar(el.querySelector(".csheet"), store, { rules: () => state.rules || {}, hp: {
         get() {   // the token's hit points; if it has none yet, the sheet's own
           const t = ent(pid0), cb = charOf(store.view).combat;
           return t?.hp == null && t?.maxHp == null ? { hp: cb.hp ?? null, maxHp: cb.maxHp ?? null, pending: false } : { hp: t?.hp ?? null, maxHp: t?.maxHp ?? null, pending: false };
@@ -1489,6 +1492,32 @@ $("#levelParty").onclick = () => levelUpDialog(state.ents.filter((e) => e.type =
 /* ---------- leveling players ---------- */
 /* Raise the level of one character or several. The level, hit dice and spell slots live on the sheet; maximum hit points live on the
    token. Everything is suggested from the class and can be changed here before it is applied. */
+/* Which class gains the level: one they have, or (by the campaign's rules) a new one. Classes they can't take show why. */
+function lvClassPick(r) {
+  const rules = state.rules || {}, have = r.entries;
+  if (!have.length) return "";
+  const others = rules.multiclass === false ? [] : CLASS_LIST.filter((n) => !have.some((e) => e.cls === n));
+  return `<label class="cf lvcls"><span>Class gaining the level</span><select data-lvcls>
+    ${have.map((e, i) => `<option value="have:${i}">${esc(e.cls)}${e.sub ? ` (${esc(e.sub)})` : ""}: ${e.level} to ${e.level + 1}</option>`).join("")}
+    ${others.length ? `<optgroup label="Multiclass into">${others.map((n) => { const chk = canAddClass({ classes: have }, r.ab, n, rules, r.asked); return `<option value="new:${n}" ${chk.ok ? "" : "disabled"}>${n}${chk.ok ? "" : ` (needs ${prereqText(n)})`}</option>`; }).join("")}</optgroup>` : ""}
+  </select></label>${rules.multiclass === false ? '<p class="hint">Multiclassing is turned off in this campaign (Settings).</p>' : ""}`;
+}
+const pickedClass = (fs, r) => {
+  const v = fs.querySelector("[data-lvcls]")?.value || "";
+  if (v.startsWith("have:")) return r.entries[Number(v.slice(5))] || null;
+  if (v.startsWith("new:")) return { cls: v.slice(4), sub: "", level: 0, known: true, isNew: true };
+  return r.entries[0] || null;
+};
+/* The class list after `gained` levels go to `cls` (a new class joins at that many levels; a lower level comes off it). */
+function levelledList(r, cls, gained) {
+  const list = r.entries.map((e) => ({ ...e }));
+  if (!list.length || !cls || !gained) return list;
+  const e = list.find((x) => x.cls === cls);
+  if (e) e.level = Math.max(1, Math.min(20, e.level + gained));
+  else if (gained > 0) list.push({ cls, sub: "", level: gained, known: true });
+  return list;
+}
+
 async function levelUpDialog(pids) {
   const rows = [];
   for (const pid of pids) {
@@ -1496,16 +1525,18 @@ async function levelUpDialog(pids) {
     if (!e || e.type !== "pc" || !o) continue;
     if (!o.store.loaded) await o.store.load().catch(() => {});
     const c = charOf(JSON.parse(JSON.stringify(o.store.view)));
-    rows.push({ pid, e, store: o.store, level: clamp(Number(c.info.level) || 1, 1, LEVEL_MAX), cls: [String(c.info.class || "").trim(), String(c.info.subclass || "").trim() ? `(${String(c.info.subclass).trim()})` : ""].filter(Boolean).join(" "), info: classInfo(c.info.class, c.info.subclass), con: mod(effAbilities(c).con) + (raceView(c)?.hp || 0) + subclassEffects(c).hpPerLevel + featTotals(c).hpPerLevel, rhp: (raceView(c)?.hp || 0) + subclassEffects(c).hpPerLevel + featTotals(c).hpPerLevel, hd: c.combat.hitDice });
+    rows.push({ pid, e, store: o.store, entries: classList(c), ab: effAbilities(c), asked: (c.requests || []).filter((q) => q.kind === "multiclass" && q.status === "approved").map((q) => q.cls), level: clamp(Number(c.info.level) || 1, 1, LEVEL_MAX), cls: [String(c.info.class || "").trim(), String(c.info.subclass || "").trim() ? `(${String(c.info.subclass).trim()})` : ""].filter(Boolean).join(" "), info: classInfo(c.info.class, c.info.subclass), con: mod(effAbilities(c).con) + (raceView(c)?.hp || 0) + subclassEffects(c).hpPerLevel + featTotals(c).hpPerLevel, rhp: (raceView(c)?.hp || 0) + subclassEffects(c).hpPerLevel + featTotals(c).hpPerLevel, hd: c.combat.hitDice });
   }
   if (!rows.length) { toast("There are no player characters to level up."); return; }
   const sgn = (n) => (n >= 0 ? "+" : "−") + Math.abs(n);
   const one = rows.length === 1;
   const byPid = new Map(rows.map((r) => [r.pid, r]));
+  for (const r of rows) r.info0 = r.info;
   const rowHTML = (r) => `
     <fieldset class="lvrow" data-pid="${r.pid}">
       <legend>${one ? "" : '<label class="check"><input type="checkbox" data-use checked> '}<b>${esc(r.e.name)}</b>${one ? "" : "</label>"}
         <small>${esc(r.cls ? `Level ${r.level} ${r.cls}` : `Level ${r.level}`)}</small></legend>
+      ${lvClassPick(r)}
       <div class="plgrid">
         <label class="cf"><span>New level</span><input type="number" inputmode="numeric" data-lv min="1" max="${LEVEL_MAX}" value="${Math.min(LEVEL_MAX, r.level + 1)}"></label>
         <label class="cf"><span>Max HP gained</span><input type="number" inputmode="numeric" data-hp value="0"></label>
@@ -1520,6 +1551,9 @@ async function levelUpDialog(pids) {
   function refreshRow(fs, force) {
     const r = byPid.get(fs.dataset.pid);
     const lv = clamp(parseInt(fs.querySelector("[data-lv]").value) || r.level, 1, LEVEL_MAX);
+    const pick = pickedClass(fs, r);
+    r.info = pick ? classInfo(pick.cls, pick.sub) : r.info0;   // (the class gaining the level decides the hit die)
+    r.after = levelledList(r, pick?.cls, lv - r.level);
     const gained = Math.max(0, lv - r.level), per = hpPerLevel(r.info, r.con);
     const hpBox = fs.querySelector("[data-hp]");
     if (force || !fs.dataset.touched) hpBox.value = per && gained ? per * gained : 0;
@@ -1527,10 +1561,10 @@ async function levelUpDialog(pids) {
       ? `${esc(r.info.name)} (d${r.info.die}): ${Math.floor(r.info.die / 2) + 1} on average ${sgn(r.con - r.rhp)} for Constitution${r.rhp ? ` and ${sgn(r.rhp)} from their race, subclass or feats` : ""} is ${per} a level${gained > 1 ? `, for ${gained} levels` : ""}.
          ${r.info.multi ? "This looks like more than one class, so check it yourself. " : ""}<button type="button" class="btn small ghost" data-rollhp ${gained ? "" : "disabled"}>Roll the hit die instead</button>`
       : "I don't recognise this class, so type the hit points they gained.";
-    const slots = gained || lv !== r.level ? slotsFor(r.info, lv) : null;
+    const slots = gained || lv !== r.level ? (r.after.length ? mcSlots(r.after) : slotsFor(r.info, lv)) : null;
     fs.querySelector("[data-slotsrow]").hidden = !slots;
     if (slots) fs.querySelector("[data-slotstext]").textContent = `Spell slots become ${slotText(slots)}`;
-    const hd = lv !== r.level ? hitDiceFor(r.info, lv, r.hd) : null;
+    const hd = lv !== r.level ? (r.after.length ? hitDiceText(r.after) : hitDiceFor(r.info, lv, r.hd)) || null : null;
     fs.querySelector("[data-hdrow]").hidden = !hd;
     if (hd) fs.querySelector("[data-hdtext]").textContent = `Hit dice become ${hd}`;
     fs.querySelector("[data-prof]").textContent = profBonus(lv) !== profBonus(r.level) ? `Proficiency bonus goes from ${sgn(profBonus(r.level))} to ${sgn(profBonus(lv))}.` : `Proficiency bonus stays ${sgn(profBonus(lv))}.`;
@@ -1549,11 +1583,13 @@ async function levelUpDialog(pids) {
       const r = byPid.get(fs.dataset.pid);
       const lv = clamp(parseInt(fs.querySelector("[data-lv]").value) || r.level, 1, LEVEL_MAX);
       const gain = parseInt(fs.querySelector("[data-hp]").value) || 0;
-      const slots = !fs.querySelector("[data-slotsrow]").hidden && fs.querySelector("[data-slots]").checked ? slotsFor(r.info, lv) : null;
-      const hd = !fs.querySelector("[data-hdrow]").hidden && fs.querySelector("[data-hd]").checked ? hitDiceFor(r.info, lv, r.hd) : null;
+      refreshRow(fs);   // (so r.after matches the class picked)
+      const slots = !fs.querySelector("[data-slotsrow]").hidden && fs.querySelector("[data-slots]").checked ? (r.after.length ? mcSlots(r.after) : slotsFor(r.info, lv)) : null;
+      const hd = !fs.querySelector("[data-hdrow]").hidden && fs.querySelector("[data-hd]").checked ? (r.after.length ? hitDiceText(r.after) : hitDiceFor(r.info, lv, r.hd)) || null : null;
       if (lv === r.level && !gain && !slots && !hd) continue;
       r.store.mutate((d) => {   // the sheet: level, hit dice and spell slots
         const ch = charOf(d);
+        if (r.after.length) setClasses(ch, r.after);   // the class that gained the level (or the new one)
         ch.info.level = lv;
         if (hd) ch.combat.hitDice = hd;
         if (slots) {
@@ -1586,6 +1622,7 @@ async function levelUpDialog(pids) {
       const fs = e.target.closest(".lvrow");
       if (!fs) return;
       if (e.target.matches("[data-lv]")) refreshRow(fs, false);
+      else if (e.target.matches("[data-lvcls]")) refreshRow(fs, !fs.dataset.touched);   // a different class: its hit die
       else if (e.target.matches("[data-hp]")) fs.dataset.touched = "1";   // they typed it, so level changes leave it alone
     });
     root.addEventListener("click", (e) => {
@@ -2382,3 +2419,108 @@ $("#leave").onclick = () => {
     }
   }
 })();
+
+
+/* ---------- campaign settings: the table's rules, and homebrew waiting for a decision ---------- */
+const RULES = [
+  ["multiclass", "Players may multiclass", true],
+  ["mcPrereq", "Multiclassing needs the ability scores (13 or more in the key abilities of the class they have and the one they take)", true],
+  ["homebrew", "Homebrew needs my approval: weapons, shields and foci a player makes (homebrew or magic), races of their own, homebrew feats, and classes or subclasses they type in", false],
+];
+const ruleOn = (k, dflt) => (state.rules && k in state.rules ? !!state.rules[k] : dflt);
+const HB_KIND = { gear: "Weapon or gear", race: "Race of their own", feat: "Homebrew feat", class: "Class or subclass typed in", request: "Asks to multiclass" };
+async function loadHomebrew() {
+  const out = [];
+  await Promise.all(state.ents.filter((e) => e.type === "pc").map(async (e) => {
+    try {
+      const ch = (await call(`sheet/${room}/${e.id}`, { pin })).sheet?.char || {};
+      for (const x of homebrewItems(ch)) {
+        const o = x.obj, det = x.kind === "gear" ? gearSummary(o) : x.kind === "race" ? Object.entries(o.custom || {}).filter(([, n]) => n).map(([k, n]) => `${n > 0 ? "+" : ""}${n} ${k.toUpperCase()}`).join(", ")
+          : x.kind === "feat" ? `${o.text || "(no description)"}${[].concat(o.picks?.asi || [])[0] ? ` · +1 ${String([].concat(o.picks.asi)[0]).toUpperCase()}` : ""}` : "Typed in by the player: no features are applied for it.";
+        out.push({ pid: e.id, who: e.name, kind: x.kind, key: x.key, label: x.label, st: o.hb ? hbState(o) : ruleOn("homebrew", false) ? "pending" : "approved", note: o.hb?.note || "", det, unstamped: !o.hb });
+      }
+      for (const q of ch.requests || []) out.push({ pid: e.id, who: e.name, kind: "request", key: `req:${q.id}`, label: `Take ${q.cls}`, st: q.status, note: q.note || "", det: `Without ${prereqText(q.cls) || "the ability scores"}.` });
+    } catch {}
+  }));
+  return out.sort((a, b) => (a.st === "pending" ? 0 : a.st === "changes" ? 1 : 2) - (b.st === "pending" ? 0 : b.st === "changes" ? 1 : 2));
+}
+/* Record the DM's decision on the player's sheet (approve, veto, or suggest changes with a note). */
+async function decideHomebrew(pid, key, action, note) {
+  for (let tries = 0; tries < 3; tries++) {
+    const sh = (await call(`sheet/${room}/${pid}`, { pin })).sheet, ch = sh.char;
+    if (key.startsWith("req:")) {
+      const q = (ch.requests || []).find((x) => x.id === key.slice(4));
+      if (!q) return;
+      q.status = action === "approve" ? "approved" : action === "veto" ? "vetoed" : "changes";
+      q.note = String(note || "").slice(0, 300);
+    } else {
+      const x = homebrewItems(ch).find((i) => i.key === key);
+      if (!x) return;
+      decide(x.obj, action, note);
+    }
+    try { await call(`sheet/${room}/${pid}`, { method: "PUT", body: { rev: sh.rev, sheet: sh }, pin }); break; }
+    catch (err) { if (tries === 2 || !/Changed elsewhere|409/.test(String(err?.message || err))) throw err; }
+  }
+  sheets.get(pid)?.store?.load?.().catch?.(() => {});   // (the Party tab's copy)
+}
+async function refreshSettingsBadge() {
+  if (document.hidden || !state?.ents) return;
+  const waiting = (await loadHomebrew()).filter((x) => x.st === "pending").length;
+  $("#settingsBtn").textContent = waiting ? `Settings (${waiting})` : "Settings";
+  $("#settingsBtn").classList.toggle("primary", !!waiting);
+}
+setInterval(() => refreshSettingsBadge().catch(() => {}), 20000);
+setTimeout(() => refreshSettingsBadge().catch(() => {}), 3000);
+$("#settingsBtn").onclick = () => openSettings();
+function openSettings() {
+  const hbRow = (x) => `<div class="hbrow" data-pid="${x.pid}" data-key="${esc(x.key)}">
+      <div class="hbhead"><b>${esc(x.who)}</b>: ${esc(x.label)} <small>${esc(HB_KIND[x.kind] || "")}</small>
+        <span class="hbtag ${x.st}">${{ pending: "Waiting for you", approved: "Approved", vetoed: "Vetoed", changes: "Changes suggested" }[x.st] || x.st}</span></div>
+      <p class="hint">${esc(x.det)}</p>
+      <textarea data-hbnote rows="2" maxlength="300" placeholder="A note for the player: a reason, or the changes you'd like">${esc(x.note)}</textarea>
+      <div class="atkbtns"><button type="button" class="btn small primary" data-hb="approve">Approve</button><button type="button" class="btn small" data-hb="changes">Suggest changes</button><button type="button" class="btn small ghost" data-hb="veto">Veto</button></div>
+    </div>`;
+  const fill = async (root) => {
+    const box = root.querySelector("[data-hblist]");
+    const list = await loadHomebrew().catch(() => []);
+    const waiting = list.filter((x) => x.st === "pending").length;
+    root.querySelector("[data-hbcount]").textContent = waiting ? `${waiting} waiting` : "nothing waiting";
+    box.innerHTML = list.length ? list.map(hbRow).join("") : '<p class="empty">No homebrew or requests from your players.</p>';
+  };
+  openDlg(`
+    <form class="setform">
+      <h2>Campaign settings</h2>
+      <fieldset class="setgroup"><legend>Rules</legend>
+        ${RULES.map(([k, label, dflt]) => `<label class="check"><input type="checkbox" data-rule="${k}" ${ruleOn(k, dflt) ? "checked" : ""}> ${esc(label)}</label>`).join("")}
+        <p class="hint">Players see these on their sheets. Multiclassing happens when you level a character up (choose the class gaining the level), or on their sheet with "Add a class".</p>
+      </fieldset>
+      <fieldset class="setgroup"><legend>Homebrew and requests <small data-hbcount>…</small></legend>
+        <div data-hblist><p class="hint">Loading…</p></div>
+      </fieldset>
+      <div class="dlg-actions"><button type="button" class="btn" data-close>Close</button></div>
+    </form>`, () => dlg.close(), (root) => {
+    fill(root);
+    root.addEventListener("change", async (e) => {
+      const k = e.target.dataset?.rule;
+      if (!k) return;
+      if (k === "homebrew" && !e.target.checked) {   // turning approvals off: whatever is waiting is allowed
+        if (!confirm("Turn off homebrew approval? Anything still waiting (or turned down) is approved, so it works.")) { e.target.checked = true; return; }
+        for (const x of (await loadHomebrew()).filter((i) => i.st !== "approved" && i.kind !== "request")) await decideHomebrew(x.pid, x.key, "approve", "").catch(() => {});
+      }
+      state.rules = { multiclass: ruleOn("multiclass", true), mcPrereq: ruleOn("mcPrereq", true), homebrew: ruleOn("homebrew", false), [k]: e.target.checked };
+      changed();
+      toast(`${RULES.find((r) => r[0] === k)[1].split(":")[0].split("(")[0].trim()}: ${e.target.checked ? "on" : "off"}.`);
+      fill(root); refreshSettingsBadge().catch(() => {});
+    });
+    root.addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-hb]");
+      if (!b) return;
+      const row = b.closest(".hbrow"), note = row.querySelector("[data-hbnote]").value.trim(), act = b.dataset.hb;
+      if (act === "changes" && !note) { toast("Write the changes you'd like in the note first."); row.querySelector("[data-hbnote]").focus(); return; }
+      b.disabled = true;
+      try { await decideHomebrew(row.dataset.pid, row.dataset.key, act, note); toast(act === "approve" ? "Approved." : act === "veto" ? "Vetoed." : "Sent your suggestions."); }
+      catch (err) { toast(err.message || "That didn't save."); }
+      fill(root); refreshSettingsBadge().catch(() => {});
+    });
+  });
+}

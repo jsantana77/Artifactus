@@ -4,6 +4,7 @@
 
    A character keeps what it has spent, and whether it is raging: char.cls = { used: { rage: 1, ki: 3 }, raging: false }. */
 import { classNamed, subclassNamed } from "./subclasses.js";
+import { classList } from "./multiclass.js";
 
 const RAW = `
 # Artificer
@@ -192,47 +193,58 @@ export const sneakDice = (lv) => `${Math.ceil(lv / 2)}d6`;
 export const martialDie = (lv) => (lv >= 17 ? "d10" : lv >= 11 ? "d8" : lv >= 5 ? "d6" : "d4");
 export const inspirationDie = (lv) => (lv >= 15 ? "d12" : lv >= 10 ? "d10" : lv >= 5 ? "d8" : "d6");
 
-/* The resources a character spends, with how many it has. `ab` is its ability scores (with race and feats). */
+/* The resources a character spends, with how many it has, from every class it has (each at its own level). Two classes giving the
+   same thing (Channel Divinity from a cleric and a paladin) give the better one. `ab` is its ability scores (with race and feats). */
 export function classResources(c, ab = c?.abilities || {}) {
-  const cls = classOf(c), lv = lvOf(c), sub = cls ? subclassNamed(cls, c?.info?.subclass) : "", used = c?.cls?.used || {};
-  const r = [];
-  const add = (key, label, max, per, extra = {}) => { if (max > 0) r.push({ key, label, max, per, used: Math.min(max, Math.max(0, Number(used[key]) || 0)), ...extra }); };
+  const used = c?.cls?.used || {}, r = [], seen = new Map();
+  const add = (key, label, max, per, extra = {}) => {
+    if (!(max > 0)) return;
+    const o = { key, label, max, per, used: Math.min(max, Math.max(0, Number(used[key]) || 0)), ...extra };
+    const prev = seen.get(key);
+    if (prev) { if (max > prev.max) Object.assign(prev, o); return; }
+    seen.set(key, o);
+    r.push(o);
+  };
   const cha = Math.max(1, modOf(ab.cha)), int = Math.max(1, modOf(ab.int));
-  if (cls === "Barbarian") add("rage", "Rage", lv >= 20 ? 99 : step(lv, [[1, 2], [3, 3], [6, 4], [12, 5], [17, 6]]), "long", { unlimited: lv >= 20 });
-  if (cls === "Bard") add("bardic", `Bardic Inspiration (${inspirationDie(lv)})`, cha, lv >= 5 ? "short" : "long");
-  if (cls === "Cleric") add("channel", "Channel Divinity", step(lv, [[2, 1], [6, 2], [18, 3]]), "short");
-  if (cls === "Paladin") { add("channel", "Channel Divinity", lv >= 3 ? 1 : 0, "short"); add("sense", "Divine Sense", 1 + modOf(ab.cha) > 0 ? 1 + modOf(ab.cha) : 1, "long"); add("hands", "Lay on Hands", 5 * lv, "long", { pool: true }); add("cleanse", "Cleansing Touch", lv >= 14 ? cha : 0, "long"); }
-  if (cls === "Druid") add("wild", "Wild Shape", lv >= 20 ? 99 : lv >= 2 ? 2 : 0, "short", { unlimited: lv >= 20 });
-  if (cls === "Fighter") { add("wind", "Second Wind", 1, "short"); add("surge", "Action Surge", step(lv, [[2, 1], [17, 2]]), "short"); add("indom", "Indomitable", step(lv, [[9, 1], [13, 2], [17, 3]]), "long"); }
-  if (cls === "Fighter" && sub === "Battle Master") add("sup", `Superiority dice (${lv >= 18 ? "d12" : lv >= 10 ? "d10" : "d8"})`, step(lv, [[3, 4], [7, 5], [15, 6]]), "short");
-  if (cls === "Monk") add("ki", "Ki points", lv >= 2 ? lv : 0, "short", { pool: true });
-  if (cls === "Sorcerer") add("sorc", "Sorcery points", lv >= 2 ? lv : 0, "long", { pool: true });
-  if (cls === "Wizard") add("recover", "Arcane Recovery", 1, "long");
-  if (cls === "Artificer") add("genius", "Flash of Genius", lv >= 7 ? int : 0, "long");
-  if (cls === "Rogue") add("luck", "Stroke of Luck", lv >= 20 ? 1 : 0, "short");
+  for (const { cls, sub, level: lv } of classList(c)) {
+    if (cls === "Barbarian") add("rage", "Rage", lv >= 20 ? 99 : step(lv, [[1, 2], [3, 3], [6, 4], [12, 5], [17, 6]]), "long", { unlimited: lv >= 20 });
+    if (cls === "Bard") add("bardic", `Bardic Inspiration (${inspirationDie(lv)})`, cha, lv >= 5 ? "short" : "long");
+    if (cls === "Cleric") add("channel", "Channel Divinity", step(lv, [[2, 1], [6, 2], [18, 3]]), "short");
+    if (cls === "Paladin") { add("channel", "Channel Divinity", lv >= 3 ? 1 : 0, "short"); add("sense", "Divine Sense", Math.max(1, 1 + modOf(ab.cha)), "long"); add("hands", "Lay on Hands", 5 * lv, "long", { pool: true }); add("cleanse", "Cleansing Touch", lv >= 14 ? cha : 0, "long"); }
+    if (cls === "Druid") add("wild", "Wild Shape", lv >= 20 ? 99 : lv >= 2 ? 2 : 0, "short", { unlimited: lv >= 20 });
+    if (cls === "Fighter") { add("wind", "Second Wind", 1, "short"); add("surge", "Action Surge", step(lv, [[2, 1], [17, 2]]), "short"); add("indom", "Indomitable", step(lv, [[9, 1], [13, 2], [17, 3]]), "long"); }
+    if (cls === "Fighter" && sub === "Battle Master") add("sup", `Superiority dice (${lv >= 18 ? "d12" : lv >= 10 ? "d10" : "d8"})`, step(lv, [[3, 4], [7, 5], [15, 6]]), "short");
+    if (cls === "Monk") add("ki", "Ki points", lv >= 2 ? lv : 0, "short", { pool: true });
+    if (cls === "Sorcerer") add("sorc", "Sorcery points", lv >= 2 ? lv : 0, "long", { pool: true });
+    if (cls === "Wizard") add("recover", "Arcane Recovery", 1, "long");
+    if (cls === "Artificer") add("genius", "Flash of Genius", lv >= 7 ? int : 0, "long");
+    if (cls === "Rogue") add("luck", "Stroke of Luck", lv >= 20 ? 1 : 0, "short");
+  }
   return r;
 }
 
-/* What the class does to numbers the app works out. Ability-based amounts (Aura of Protection, Unarmored Defense) are worked out
-   where the scores are known; this only says which apply. */
+/* What the classes do to numbers the app works out, each at its own level. Ability-based amounts (Aura of Protection, Unarmored
+   Defense) are worked out where the scores are known; this only says which apply. */
 export function classEffects(c) {
-  const cls = classOf(c), lv = lvOf(c);
-  const fx = { cls, level: lv, raging: false, rageDmg: 0, resist: [], unarmored: "", speed: 0, speedFrom: [], jack: false, auraProt: false, saves: {}, allSaves: false, primal: false, smite: false };
-  if (cls === "Barbarian") {
-    fx.unarmored = "con";
-    if (c?.cls?.raging) { fx.raging = true; fx.rageDmg = rageDamage(lv); fx.resist = ["bludgeoning", "piercing", "slashing"]; }
-    if (lv >= 5) { fx.speed += 10; fx.speedFrom.push("Fast Movement"); }
-    if (lv >= 20) fx.primal = true;
+  const list = classList(c);
+  const fx = { cls: list[0]?.cls || "", level: list.reduce((s, e) => s + e.level, 0) || lvOf(c), classes: list, raging: false, rageDmg: 0, resist: [], unarmored: "", speed: 0, speedFrom: [], jack: false, auraProt: false, saves: {}, allSaves: false, primal: false, smite: false };
+  for (const { cls, level: lv } of list) {
+    if (cls === "Barbarian") {
+      if (!fx.unarmored) fx.unarmored = "con";
+      if (c?.cls?.raging) { fx.raging = true; fx.rageDmg = rageDamage(lv); fx.resist = ["bludgeoning", "piercing", "slashing"]; }
+      if (lv >= 5) { fx.speed += 10; fx.speedFrom.push("Fast Movement"); }
+      if (lv >= 20) fx.primal = true;
+    }
+    if (cls === "Monk") {
+      if (!fx.unarmored) fx.unarmored = "wis";
+      const m = step(lv, [[2, 10], [6, 15], [10, 20], [14, 25], [18, 30]]);
+      if (m) { fx.speed += m; fx.speedFrom.push("Unarmored Movement"); }
+      if (lv >= 14) fx.allSaves = true;
+    }
+    if (cls === "Bard" && lv >= 2) fx.jack = true;
+    if (cls === "Paladin") { if (lv >= 6) fx.auraProt = true; if (lv >= 11) fx.smite = true; }
+    if (cls === "Rogue" && lv >= 15) fx.saves.wis = true;
   }
-  if (cls === "Monk") {
-    fx.unarmored = "wis";
-    const m = step(lv, [[2, 10], [6, 15], [10, 20], [14, 25], [18, 30]]);
-    if (m) { fx.speed += m; fx.speedFrom.push("Unarmored Movement"); }
-    if (lv >= 14) fx.allSaves = true;
-  }
-  if (cls === "Bard" && lv >= 2) fx.jack = true;
-  if (cls === "Paladin") { if (lv >= 6) fx.auraProt = true; if (lv >= 11) fx.smite = true; }
-  if (cls === "Rogue" && lv >= 15) fx.saves.wis = true;
   return fx;
 }
 

@@ -1,3 +1,4 @@
+import { whoText } from "./multiclass.js";
 import { classEffects } from "./classfeatures.js";
 import { featTotals, effSaves, featById } from "./feats.js";
 import { initiativeOf, passiveOf } from "./subeffects.js";
@@ -34,7 +35,7 @@ export function pcStats(sheet) {
   const skill = (s) => mod(c.abilities[s[2]]) + P * (c.skills[s[0]] || 0);
   const slots = Object.keys(sheet.slots || {}).map(Number).filter((l) => sheet.slots[l]?.max > 0).sort((a, b) => a - b)
     .map((l) => ({ level: l, max: sheet.slots[l].max, left: Math.max(0, sheet.slots[l].max - (sheet.slots[l].used || 0)) }));
-  const cls = [c.info.class, String(c.info.subclass || "").trim() ? `(${String(c.info.subclass).trim()})` : ""].filter((x) => String(x).trim()).join(" ");
+  const cls = whoText(c);   // "Wizard (Evoker)", or "Fighter (Champion) 3 / Rogue 2"
   const who = [c.info.level ? `Level ${c.info.level}` : "", c.info.race, cls].filter((x) => String(x).trim()).join(" ");
   return {
     c, P, who, slots, gearAtks, fx, ...subLine(c), ac: fx.ac ? (Number(c.combat.ac) || 0) + fx.ac : c.combat.ac, speed: ftS.speed + cxS.speed ? `${c.combat.speed} +${ftS.speed + cxS.speed} ft` : c.combat.speed, raging: cxS.raging ? cxS.rageDmg : 0,

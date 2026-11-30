@@ -1,6 +1,7 @@
 /* The subclass features that change numbers the app already works out (marked * in subfeatures.js). Nothing here touches a page,
    so the server uses it too. Everything else a subclass gives is listed on the sheet for the player to apply. */
 import { classNamed, subclassNamed } from "./subclasses.js";
+import { classList } from "./multiclass.js";
 import { effAbilities, effSkills } from "./races.js";
 import { featTotals } from "./feats.js";
 import { classEffects } from "./classfeatures.js";
@@ -8,11 +9,11 @@ import { classEffects } from "./classfeatures.js";
 const ABIL = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
 
 export function subclassEffects(c) {
-  const cls = classNamed(c?.info?.class), sub = cls ? subclassNamed(cls, c?.info?.subclass) : "";
-  const lv = Math.max(1, Math.min(20, Number(c?.info?.level) || 1));
-  const fx = { cls, sub, level: lv, critMin: 20, halfProf: false, initAbil: "", initProf: false, hpPerLevel: 0, unarmored: false, chaWeapons: false, intMagicWeapons: false, thirdCaster: false };
-  if (!sub) return fx;
-  const is = (C, S, L = 1) => cls === C && sub === S && lv >= L;
+  const subs = classList(c).filter((e) => e.known && e.sub && subclassNamed(e.cls, e.sub));   // (each at its own class's level)
+  const first = subs[0];
+  const fx = { cls: first?.cls || "", sub: first?.sub || "", level: first?.level || 1, subs, critMin: 20, halfProf: false, initAbil: "", initProf: false, hpPerLevel: 0, unarmored: false, chaWeapons: false, intMagicWeapons: false, thirdCaster: false };
+  if (!subs.length) return fx;
+  const is = (C, S, L = 1) => subs.some((e) => e.cls === C && e.sub === S && e.level >= L);
   if (is("Fighter", "Champion", 3)) fx.critMin = 19;                 // Improved Critical
   if (is("Fighter", "Champion", 15)) fx.critMin = 18;                // Superior Critical
   if (is("Fighter", "Champion", 7)) fx.halfProf = true;              // Remarkable Athlete
