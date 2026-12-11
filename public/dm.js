@@ -4,7 +4,7 @@ import { tacticsFor, tacticsHTML, dangerOf, diceAvg } from "./tactics.js";
 import { pcFromSheet, parseBonus, parseDamageText } from "./actionrules.js";
 import { isCollapsed, setCollapsed } from "./dmlayout.js";
 import { splitPop, openTab } from "./popmenu.js";
-import { withGear, plainStats, hasGearAttacks, isEquipped, creatureWeaponAttack, RARITIES, COINS, COIN_CP, DESC_MAX, priceOf, priceText, payCoins, coinsText, coinsCp, itemMetaHTML } from "./npcgear.js";
+import { overCap, withGear, plainStats, hasGearAttacks, isEquipped, creatureWeaponAttack, RARITIES, COINS, COIN_CP, DESC_MAX, priceOf, priceText, payCoins, coinsText, coinsCp, itemMetaHTML } from "./npcgear.js";
 import { homebrewItems, hbState, decide } from "./homebrew.js";
 import { classList, setClasses, canAddClass, prereqText, mcSlots, hitDiceText } from "./multiclass.js";
 import { CLASS_LIST } from "./subclasses.js";
@@ -248,6 +248,7 @@ window.addEventListener("beforeunload", unloadGuard);
 
 function changed() {
   bump();
+  if (sheets.size) queueMicrotask(syncAllGear);   // (items with stats follow onto the sheets, whichever tab is showing)
   renderMap();
   renderSide();
   if (tab === "inv") renderInv();
@@ -1252,6 +1253,7 @@ function itemCard(it, o) {
         <article class="item" data-id="${it.id}" data-owner="${o.id}">
           <span class="grip" aria-hidden="true">⋮⋮</span>
           <div class="imain"><b>${esc(it.name)}</b>${(() => { const m = itemMetaHTML(it); return m ? `<span class="imeta">${m}</span>` : ""; })()}${it.note ? `<small>${esc(shortNote(it.note))}</small>` : ""}
+            ${it.held ? `<span class="iheld">Rarer than your starting limit: waiting for you. <button type="button" class="btn small primary" data-allow>Allow it</button></span>` : ""}
             ${o.npc ? `<span><button type="button" class="ieq" data-eq aria-pressed="${eq}" title="${eq ? "It's using this. Tap to put it away." : "Tap to have it use this (wield or wear it)."}">${eq ? "Equipped" : o.kind === "npc" && shopOpen(o.id) ? "For sale" : "Not equipped"}</button></span>` : ""}</div>
           <div class="qty"><button data-q="-1" aria-label="Decrease quantity">−</button><span>${it.qty}</span><button data-q="1" aria-label="Increase quantity">+</button></div>
         </article>`;
@@ -1327,6 +1329,7 @@ board.addEventListener("click", (e) => {
   const q = e.target.closest("[data-q]");
   if (q) { it.qty = Math.max(1, it.qty + Number(q.dataset.q)); changed(); return; }
   if (e.target.closest("[data-eq]")) { it.use = !isEquipped(it); changed(); return; }
+  if (e.target.closest("[data-allow]")) { delete it.held; changed(); toast(`${it.name} allowed: it works on their sheet now.`); refreshSettingsBadge().catch(() => {}); return; }
   itemDialog(owner, it);
 });
 board.addEventListener("change", (e) => {
@@ -1362,11 +1365,11 @@ function syncAllGear() {
     if (own.length && ent(pid)) {
       const inv = (state.inv[pid] ||= []), have = new Set(inv.map((x) => x.id));
       const fresh = own.filter((it) => !have.has(it.id));
-      if (fresh.length) { inv.push(...fresh.map((it) => { const c = clone(it); delete c.use; return c; })); importing = true; changed(); toast(`${ent(pid).name} brought ${fresh.length === 1 ? fresh[0].name : `${fresh.length} items`}: in their inventory now.`); }
+      if (fresh.length) { inv.push(...fresh.map((it) => { const c = clone(it); delete c.use; if (overCap(c, state.rules?.itemCap)) c.held = true; return c; })); importing = true; changed(); toast(`${ent(pid).name} brought ${fresh.length === 1 ? fresh[0].name : `${fresh.length} items`}: in their inventory now.`); }
       const kept = new Set(((synced && synced.inv?.[pid]) || []).map((x) => x.id));
       if (own.some((it) => kept.has(it.id))) o.store.mutate((d) => { const c = charOf(d); c.items = (c.items || []).filter((it) => !kept.has(it.id)); }, { key: "items-in", delay: 150 });
     }
-    const items = [...(state.inv?.[pid] || []), ...own], probe = JSON.parse(JSON.stringify(charOf(o.store.view)));   // (own: not moved yet)
+    const items = [...(state.inv?.[pid] || []).filter((x) => !x.held), ...own.filter((x) => !overCap(x, state.rules?.itemCap))], probe = JSON.parse(JSON.stringify(charOf(o.store.view)));   // (own: not moved yet; held: waiting for the DM)
     if (syncGearFromItems(probe, items)) o.store.mutate((d) => syncGearFromItems(charOf(d), items), { key: "gear-sync", delay: 300 });
   }
 }
@@ -2126,8 +2129,9 @@ async function resolveJoin(j, ok) {
     state.ents.push({ id: pid, name: r.name, type: "pc", x: c.x, y: c.y, size: 1, hp: null, maxHp: null, hidden: false, down: false, acct: true, player: r.player });
     state.inv[pid] = (Array.isArray(r.items) ? r.items : []).map((it) => { const x = { ...it }; delete x.use; return x; });   // (their own equipment, from the item library)
     changed();
-    const n = state.inv[pid].length;
-    toast(`${r.player} joined as ${r.name}. Their token is in the middle of the map.${n ? ` What they brought (${n} item${n === 1 ? "" : "s"}) is in their inventory.` : ""}`);
+    const n = state.inv[pid].length, held = state.inv[pid].filter((x) => x.held).length;
+    toast(`${r.player} joined as ${r.name}. Their token is in the middle of the map.${n ? ` What they brought (${n} item${n === 1 ? "" : "s"}) is in their inventory.` : ""}${held ? ` ${held} ${held === 1 ? "is" : "are"} rarer than your limit and wait${held === 1 ? "s" : ""} for you (Settings, or their Inventory column).` : ""}`);
+    refreshSettingsBadge().catch(() => {});
   } catch (err) {
     handledJoins.delete(j.reqId);
     toast(err.message);
@@ -2857,13 +2861,16 @@ async function decideHomebrew(pid, key, action, note) {
 }
 async function refreshSettingsBadge() {
   if (document.hidden || !state?.ents) return;
-  const waiting = (await loadHomebrew()).filter((x) => x.st === "pending").length;
+  const waiting = (await loadHomebrew()).filter((x) => x.st === "pending").length + heldItems().length;
   $("#settingsBtn").textContent = waiting ? `Settings (${waiting})` : "Settings";
   $("#settingsBtn").classList.toggle("primary", !!waiting);
 }
 setInterval(() => refreshSettingsBadge().catch(() => {}), 20000);
 setTimeout(() => refreshSettingsBadge().catch(() => {}), 3000);
 $("#settingsBtn").onclick = () => openSettings();
+/* Items a character brought that are rarer than the campaign's limit: [{ owner, it }] */
+const heldItems = () => Object.entries(state?.inv || {}).flatMap(([owner, list]) => (list || []).filter((it) => it?.held).map((it) => ({ owner, it })));
+const CAP_CHOICES = [["", "No limit"], ["common", "Common"], ["uncommon", "Uncommon"], ["rare", "Rare"], ["veryrare", "Very rare"], ["legendary", "Legendary"]];
 function openSettings() {
   const hbRow = (x) => `<div class="hbrow" data-pid="${x.pid}" data-key="${esc(x.key)}">
       <div class="hbhead"><b>${esc(x.who)}</b>: ${esc(x.label)} <small>${esc(HB_KIND[x.kind] || "")}</small>
@@ -2878,6 +2885,10 @@ function openSettings() {
     const waiting = list.filter((x) => x.st === "pending").length;
     root.querySelector("[data-hbcount]").textContent = waiting ? `${waiting} waiting` : "nothing waiting";
     box.innerHTML = list.length ? list.map(hbRow).join("") : '<p class="empty">No homebrew or requests from your players.</p>';
+    const held = heldItems(), hb = root.querySelector("[data-heldlist]");
+    hb.innerHTML = held.length ? held.map(({ owner, it }) => `<div class="hbrow" data-owner="${esc(owner)}" data-iid="${esc(it.id)}"><div class="hbhead"><b>${esc(ent(owner)?.name || "Party stash")}</b>: ${esc(it.name)} ${itemMetaHTML(it, { price: false })}<span class="hbtag pending">Waiting for you</span></div>
+      <div class="atkbtns"><button type="button" class="btn small primary" data-held="allow">Allow it</button><button type="button" class="btn small danger" data-held="remove">Take it away</button></div></div>`).join("")
+      : '<p class="empty">Nothing waiting.</p>';
   };
   openDlg(`
     <form class="setform">
@@ -2886,6 +2897,11 @@ function openSettings() {
         ${RULES.map(([k, label, dflt]) => `<label class="check"><input type="checkbox" data-rule="${k}" ${ruleOn(k, dflt) ? "checked" : ""}> ${esc(label)}</label>`).join("")}
         <p class="hint">Players see these on their sheets. Multiclassing happens when you level a character up (choose the class gaining the level), or on their sheet with "Add a class".</p>
       </fieldset>
+      <fieldset class="setgroup"><legend>Items players bring</legend>
+        <label class="cf capsel"><span>When a character joins, the rarest item they can bring without asking</span><select data-cap>${CAP_CHOICES.map(([k, l]) => `<option value="${k}" ${(state.rules?.itemCap || "") === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <p class="hint">Players can pick anything from the item library while they make a character. Anything rarer than this arrives in their Inventory column waiting for you, and does nothing on their sheet until you allow it.</p>
+        <div data-heldlist></div>
+      </fieldset>
       <fieldset class="setgroup"><legend>Homebrew and requests <small data-hbcount>…</small></legend>
         <div data-hblist><p class="hint">Loading…</p></div>
       </fieldset>
@@ -2893,18 +2909,33 @@ function openSettings() {
     </form>`, () => dlg.close(), (root) => {
     fill(root);
     root.addEventListener("change", async (e) => {
+      if (e.target.matches("[data-cap]")) {
+        state.rules = { ...(state.rules || {}), itemCap: e.target.value };
+        changed();
+        toast(e.target.value ? `Characters joining can bring items up to ${CAP_CHOICES.find((c) => c[0] === e.target.value)[1].toLowerCase()} without asking.` : "No limit on the items characters bring.");
+        return;
+      }
       const k = e.target.dataset?.rule;
       if (!k) return;
       if (k === "homebrew" && !e.target.checked) {   // turning approvals off: whatever is waiting is allowed
         if (!confirm("Turn off homebrew approval? Anything still waiting (or turned down) is approved, so it works.")) { e.target.checked = true; return; }
         for (const x of (await loadHomebrew()).filter((i) => i.st !== "approved" && i.kind !== "request")) await decideHomebrew(x.pid, x.key, "approve", "").catch(() => {});
       }
-      state.rules = { multiclass: ruleOn("multiclass", true), mcPrereq: ruleOn("mcPrereq", true), homebrew: ruleOn("homebrew", false), [k]: e.target.checked };
+      state.rules = { ...(state.rules || {}), multiclass: ruleOn("multiclass", true), mcPrereq: ruleOn("mcPrereq", true), homebrew: ruleOn("homebrew", false), [k]: e.target.checked };
       changed();
       toast(`${RULES.find((r) => r[0] === k)[1].split(":")[0].split("(")[0].trim()}: ${e.target.checked ? "on" : "off"}.`);
       fill(root); refreshSettingsBadge().catch(() => {});
     });
     root.addEventListener("click", async (e) => {
+      const hb = e.target.closest("[data-held]");
+      if (hb) {
+        const row = hb.closest(".hbrow"), list = state.inv[row.dataset.owner] || [], it = list.find((x) => x.id === row.dataset.iid);
+        if (!it) return;
+        if (hb.dataset.held === "allow") { delete it.held; toast(`${it.name} allowed.`); }
+        else { state.inv[row.dataset.owner] = list.filter((x) => x !== it); toast(`${it.name} taken away.`); }
+        changed(); fill(root); refreshSettingsBadge().catch(() => {});
+        return;
+      }
       const b = e.target.closest("[data-hb]");
       if (!b) return;
       const row = b.closest(".hbrow"), note = row.querySelector("[data-hbnote]").value.trim(), act = b.dataset.hb;

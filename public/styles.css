@@ -1275,3 +1275,7 @@ body[data-view="combat"] #popMapWrap .smlabel,body[data-view="map"] #popMapWrap 
 body[data-pview="sheet"] #mapWrap,body[data-pview="sheet"] #splitBtn,body[data-pview="sheet"] #popSheetBtnWrap{display:none!important}
 body[data-pview="map"] #sheet,body[data-pview="map"] #dock,body[data-pview="map"] #splitBtn,body[data-pview="map"] #popBtnWrap{display:none!important}
 body[data-pview="sheet"] #fitBtn{display:none!important}
+
+.iheld{display:flex;flex-wrap:wrap;gap:.3rem .5rem;align-items:center;margin-top:.25rem;color:#f0c060;font-size:.82rem;white-space:normal}
+.iheldtag{color:#f0c060!important}
+.capsel select{max-width:14rem}

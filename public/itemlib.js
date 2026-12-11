@@ -14,6 +14,23 @@ export const loadItems = () => (data ||= fetch("/srd-items.json")
 
 export const CATS = [["", "Everything"], ["weapon", "Weapons"], ["armor", "Armor"], ["shield", "Shields"], ["focus", "Spellcasting foci"],
   ["tool", "Tools and instruments"], ["potion", "Potions"], ["gear", "Adventuring gear"], ["magic", "Rings, wands, staffs and wondrous items"], ["mount", "Mounts and vehicles"]];
+/* Kinds of weapon, by the standard weapon each item is made from */
+export const WTYPES = [["", "Any weapon type"], ["dagger", "Daggers"], ["sword", "Swords"], ["axe", "Axes"], ["blunt", "Hammers, maces and clubs"], ["polearm", "Spears, staffs and polearms"],
+  ["bow", "Bows"], ["crossbow", "Crossbows"], ["other", "Other weapons (whips, slings, darts…)"]];
+const WTYPE_OF = { dagger: "dagger", shortsword: "sword", longsword: "sword", greatsword: "sword", rapier: "sword", scimitar: "sword", handaxe: "axe", battleaxe: "axe", greataxe: "axe",
+  club: "blunt", greatclub: "blunt", lighthammer: "blunt", mace: "blunt", maul: "blunt", morningstar: "blunt", warhammer: "blunt", flail: "blunt", warpick: "blunt",
+  quarterstaff: "polearm", spear: "polearm", javelin: "polearm", glaive: "polearm", halberd: "polearm", lance: "polearm", pike: "polearm", trident: "polearm",
+  shortbow: "bow", longbow: "bow", lightcrossbow: "crossbow", heavycrossbow: "crossbow", handcrossbow: "crossbow" };
+/* The weapon types an item can be: its own weapon's, or every one it can be made from ("Weapon, +1": any of them). */
+function wtypesOf(e, all) {
+  if (e.gear?.kind !== "weapon" && !(e.cat === "weapon")) return [];
+  const ch = e.pick && e.cat === "weapon" ? pickChoices(e, all) : null;
+  if (ch) return [...new Set(ch.map((c) => WTYPE_OF[c.id] || "other"))];
+  if (e.gear?.base) return [WTYPE_OF[e.gear.base] || "other"];
+  if (/\bsword|blade\b/i.test(e.name)) return ["sword"];
+  if (/\bbow\b/i.test(e.name)) return ["bow"];
+  return ["other"];
+}
 const RARS = [["", "Any rarity"], ["none", "Not magic"], ["magic", "Any magic item"], ...RARITIES.filter(([k]) => k)];
 
 /* ---------- making an inventory item from a library entry ---------- */
@@ -111,7 +128,7 @@ export function openItemLibrary(o) {
   const dlg = doc.createElement("dialog");
   dlg.className = "mondlg itemdlg";
   doc.body.appendChild(dlg);
-  let tab = "srd", q = "", cat = "", rar = "", list = [], all = [], open = "", note = "", credit = "", target = o.target || "";
+  let tab = "srd", q = "", cat = "", rar = "", wtype = "", list = [], all = [], open = "", note = "", credit = "", target = o.target || "";
   const targets = () => (dm ? o.targets?.() || [] : []);
   if (dm && !targets().some((t) => t.id === target)) target = targets()[0]?.id || "";
   const kindOf = (id) => targets().find((t) => t.id === id)?.kind || "";
@@ -123,6 +140,7 @@ export function openItemLibrary(o) {
       <input type="search" data-iq placeholder="Search by name or kind" aria-label="Search items">
       <select data-icat aria-label="Kind of item">${CATS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
       <select data-irar aria-label="Rarity">${RARS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
+      <select data-iwt aria-label="Kind of weapon">${WTYPES.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
     </div>
     ${dm ? `<label class="cf itarget"><span>Add to</span><select data-target aria-label="Add to which inventory">${targets().map((t) => `<option value="${esc(t.id)}" ${t.id === target ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select></label>`
       : `<p class="hint">Adds to this character's equipment. Weapons, shields and foci go under Weapons and attacks too.</p>`}
@@ -159,8 +177,10 @@ export function openItemLibrary(o) {
     list.forEach((h, i) => {
       const e = h.e;
       if (tab === "srd" && cat && e.cat !== cat) return;
+      if (wtype && !wtypesOf(e, all).includes(wtype)) return;
       if (rar === "none" ? e.rarity : rar === "magic" ? !e.rarity : rar && e.rarity !== rar) return;
-      const hay = `${e.name} ${e.grp || ""} ${rarityName(e.rarity)} ${e.stats || ""} ${h.from} ${h.own && e.gear ? gearSummary(e.gear) : ""}`.toLowerCase();
+      const made = e.pick && !h.own ? (pickChoices(e, all) || []).map((c) => c.name).join(" ") : "";   // ("bow" finds "Weapon, +1": it can be a longbow)
+      const hay = `${e.name} ${e.grp || ""} ${rarityName(e.rarity)} ${e.stats || ""} ${h.from} ${h.own && e.gear ? gearSummary(e.gear) : ""} ${e.gear?.base || ""} ${made}`.toLowerCase();
       if (words.some((w) => !hay.includes(w))) return;
       hits.push(i);
     });
@@ -250,6 +270,7 @@ export function openItemLibrary(o) {
   $("[data-iq]").addEventListener("input", (e) => { q = e.target.value; draw(); });
   $("[data-icat]").addEventListener("change", (e) => { cat = e.target.value; open = ""; draw(); });
   $("[data-irar]").addEventListener("change", (e) => { rar = e.target.value; open = ""; draw(); });
+  $("[data-iwt]").addEventListener("change", (e) => { wtype = e.target.value; open = ""; draw(); });
   dlg.addEventListener("close", () => dlg.remove());
   dlg.showModal();
   load();

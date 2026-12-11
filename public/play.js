@@ -1,4 +1,4 @@
-import { itemMetaHTML, priceOf, priceText, coinsText, coinsCp, COIN_CP, noteHTML } from "./npcgear.js";
+import { itemMetaHTML, priceOf, priceText, coinsText, coinsCp, COIN_CP, noteHTML, overCap } from "./npcgear.js";
 import { openActionDialog } from "./actions.js";
 import { openPanoOverlay } from "./panoview.js";
 import { pcFromSheet, parseBonus } from "./actionrules.js";
@@ -507,7 +507,7 @@ function itemList(items) {
   if (!items || !items.length) return '<p class="empty">Nothing here yet.</p>';
   return `<ul class="pitems">${items.map((it) => {
     const meta = itemMetaHTML(it);
-    return `<li><span><b>${esc(it.name)}</b>${meta ? `<span class="imeta">${meta}</span>` : ""}${noteHTML(it.note)}</span><span>×${it.qty}</span></li>`;
+    return `<li><span><b>${esc(it.name)}</b>${meta ? `<span class="imeta">${meta}</span>` : ""}${it.held ? '<small class="iheldtag">Waiting for your DM to allow it</small>' : ""}${noteHTML(it.note)}</span><span>×${it.qty}</span></li>`;
   }).join("")}</ul>`;
 }
 
@@ -945,7 +945,7 @@ const schedule = () => { clearTimeout(timer); timer = setTimeout(poll, 2000); };
 /* ---------- weapons, shields and foci the DM gives this character appear on their sheet ---------- */
 function syncMyGear() {
   if (!store || !store.loaded || !st?.inv) return;
-  const items = [...(st.inv[me] || []), ...(charOf(store.view).items || [])], probe = JSON.parse(JSON.stringify(charOf(store.view)));   // (their own equipment, until the DM's page moves it into the inventory)
+  const items = [...(st.inv[me] || []).filter((x) => !x.held), ...(charOf(store.view).items || []).filter((x) => !overCap(x, st.rules?.itemCap))], probe = JSON.parse(JSON.stringify(charOf(store.view)));   // (their own equipment, until the DM's page moves it into the inventory)
   if (syncGearFromItems(probe, items)) store.mutate((d) => syncGearFromItems(charOf(d), items), { key: "gear-sync", delay: 300 });
 }
 

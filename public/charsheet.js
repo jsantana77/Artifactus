@@ -418,7 +418,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
       }).join("");
       const say = locked
         ? `<p class="hint eqcamp">You're playing this character in <b>${esc(st.campaign)}</b>, so your DM keeps your inventory there: you'll find your things on the table's page.${items.length ? " These are on their way into it." : ""}</p>`
-        : `<p class="hint">What your character carries. Weapons, shields and foci also show under Weapons and attacks.${st.pending ? ` You've asked to join <b>${esc(st.pending)}</b>: when the DM lets you in, all of this moves into your inventory there.` : " When you join a campaign, all of this moves into your inventory there."}</p>`;
+        : `<p class="hint">What your character carries. Weapons, shields and foci also show under Weapons and attacks. A DM can set how rare the items you bring into their campaign can be; anything rarer waits for them.${st.pending ? ` You've asked to join <b>${esc(st.pending)}</b>: when the DM lets you in, all of this moves into your inventory there.` : " When you join a campaign, all of this moves into your inventory there."}</p>`;
       return section("equip", `Equipment${items.length ? ` (${items.length})` : ""}`, `${say}
         ${rows || !locked ? `<ul class="eqlist">${rows || '<li class="empty">Nothing yet.</li>'}</ul>` : ""}
         ${locked ? "" : `<div class="eqadd">${items.length < ITEMS_MAX ? `<button type="button" class="btn small primary" data-act="eqlib">Item library…</button>

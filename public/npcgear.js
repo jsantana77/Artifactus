@@ -11,6 +11,9 @@ import { weaponOf, gearSummary, cleanGear } from "./gear.js";
 
 export const RARITIES = [["", "No rarity"], ["common", "Common"], ["uncommon", "Uncommon"], ["rare", "Rare"], ["veryrare", "Very rare"], ["legendary", "Legendary"], ["artifact", "Artifact"]];
 export const rarityName = (r) => (r ? RARITIES.find(([k]) => k === r)?.[1] || "" : "");
+/* The campaign's limit on how rare the items a character brings can be (rules.itemCap: "" = no limit). Rarer ones wait for the DM. */
+export const RARITY_ORDER = ["common", "uncommon", "rare", "veryrare", "legendary", "artifact"];
+export const overCap = (it, cap) => !!cap && RARITY_ORDER.includes(cap) && RARITY_ORDER.indexOf(it?.rarity) > RARITY_ORDER.indexOf(cap);
 export const COINS = ["cp", "sp", "ep", "gp", "pp"];
 export const COIN_CP = { cp: 1, sp: 10, ep: 50, gp: 100, pp: 1000 };
 export const DESC_MAX = 6000;   // (room for the item library's longer descriptions)

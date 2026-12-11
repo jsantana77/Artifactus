@@ -68,7 +68,7 @@ import { cleanFeats, featTotals } from "../../public/feats.js";
 import { classEffects, cleanCls } from "../../public/classfeatures.js";
 import { cleanClasses } from "../../public/multiclass.js";
 import { cleanHb, cleanRequests, protectHomebrew, hbActive } from "../../public/homebrew.js";
-import { withGear, plainStats, hasGearAttacks, shieldBonus, COINS, cleanItemList } from "../../public/npcgear.js";
+import { withGear, plainStats, hasGearAttacks, shieldBonus, COINS, cleanItemList, overCap } from "../../public/npcgear.js";
 import { getStore } from "@netlify/blobs";
 import { parseDefenses, classifySpell, resolveAction, summarize, pcFromSheet, parseBonus, parseDamageText, parseAc, parseSaveList, modOf } from "../../public/actionrules.js";
 
@@ -1534,7 +1534,8 @@ export default async (req) => {
       await store.delete(reqKey);
       // What they bring (their own equipment, from the item library): from now on it's in the DM's inventory, in their column
       const ckey = `char/${acc.id}/${char.id}`, craw = await store.get(ckey, { type: "json" });
-      const items = cleanItemList(craw?.char?.items);
+      const cap = (await store.get(`state/${room}`, { type: "json" }))?.rules?.itemCap || "";
+      const items = cleanItemList(craw?.char?.items).map((it) => (overCap(it, cap) ? { ...it, held: true } : it));   // (rarer than the campaign allows: waits for the DM)
       if (items.length) await store.setJSON(ckey, { ...craw, char: { ...craw.char, items: [] }, rev: (craw.rev || 0) + 1 });
       return reply({ ok: true, name: char.name, player: acc.name, summary: jr.summary || "", items });
     }
