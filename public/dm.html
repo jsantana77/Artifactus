@@ -181,6 +181,7 @@
       <button class="railbtn" type="button" data-rail="joinCard" title="Join requests">Join<b class="rb" hidden></b></button>
       <button class="railbtn" type="button" data-rail="moveCard" title="Move requests">Moves<b class="rb" hidden></b></button>
       <button class="railbtn" type="button" data-rail="initCard" title="Initiative">Init</button>
+      <button class="railbtn" type="button" data-rail="tacCard" title="Tactics: suggestions for the creature whose turn it is" hidden>Tactics</button>
       <button class="railbtn" type="button" data-rail="diceCard" title="Dice">Dice</button>
       <button class="railbtn" type="button" data-rail="feedCard" title="Roll feed">Feed</button>
       <button class="railbtn" type="button" data-rail="actCard" title="Actions">Acts</button>
@@ -210,6 +211,11 @@
         <button class="btn small" id="addAllBtn" type="button">Add everyone</button>
       </div>
       <ol id="initList"></ol>
+    </section>
+
+    <section class="card" id="tacCard" hidden>
+      <div class="card-head"><h2>Tactics</h2><span class="hint" id="tacHint">For you only</span></div>
+      <div id="tacBody"></div>
     </section>
 
     <section class="card" id="diceCard">

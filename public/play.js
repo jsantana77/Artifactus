@@ -4,6 +4,7 @@ import { openPanoOverlay } from "./panoview.js";
 import { pcFromSheet, parseBonus } from "./actionrules.js";
 import { call, esc, TYPES, MapView, uid, pingColor, PING_TTL, getAccount } from "./common.js";
 import { openPopout } from "./popout.js";
+import { splitPop, openTab } from "./popmenu.js";
 import { mountRoller, rand } from "./dice.js";
 import { SheetStore, mountBook, mountNotes } from "./sheet.js";
 import { mountChar, charOf } from "./charsheet.js";
@@ -28,6 +29,10 @@ const pageHidden = () => document.hidden && [...popDocs].every((d) => d.hidden);
 const params = new URLSearchParams(location.search);
 const room = (params.get("room") || "").toUpperCase();
 if (!room) { location.replace("/"); throw new Error("No table"); }
+/* A tab of its own (from the ▾ beside "Map on 2nd screen" or "Sheet on 2nd screen"): ?view=map is just the map, ?view=sheet just the
+   sheet and panels. Each is a whole player page, so it loads and saves by itself and stays live. */
+const PVIEW = ["map", "sheet"].includes(params.get("view")) ? params.get("view") : "";
+if (PVIEW) document.body.dataset.pview = PVIEW;
 $("#pcode").textContent = room;
 
 const EMPTY_MAP = "Waiting for the DM to show the map…";
@@ -823,7 +828,7 @@ $("#sheetClose").onclick = () => { if (panelPinned()) return; sheet = null; if (
 /* ---------- the map on a second screen ---------- */
 let popCtl = null, popBusy = false, mapPopDoc = null;
 let sheetCtl = null, sheetBusy = false, sheetPopDoc = null, sheetBefore = null;
-const panelPinned = () => !!(popCtl || sheetCtl);   // a window that is all panels can't have its panel closed
+const panelPinned = () => !!(popCtl || sheetCtl) || PVIEW === "sheet";   // a window (or tab) that is all panels can't have its panel closed
 const mapWrap = document.getElementById("mapWrap");
 const pview = document.querySelector(".pview");
 if (window.matchMedia?.("(min-width: 900px)").matches) { $("#popBtn").hidden = false; $("#popSheetBtn").hidden = false; }   // pointless on a phone
@@ -842,7 +847,7 @@ async function popOutMap() {
     over.id = "popBanner"; over.className = "popbanner"; over.hidden = true;
     mapWrap.appendChild(over);
     pview.classList.add("split");
-    $("#popBtn").textContent = "Show map window";
+    mapPopBtn.busy("Show map window");
     mv.watchSize(ctl.win);
     if (st) { render(); renderSheet(true); } else renderSheet(true);
     mv.fit();
@@ -855,12 +860,12 @@ function onPopClosed() {
   mapPopDoc = null;
   document.getElementById("popBanner")?.remove();
   pview.classList.remove("split");
-  $("#popBtn").textContent = "Map on 2nd screen";
+  mapPopBtn.busy("");
   mv.watchSize(window);
   mv.fit();
   if (st) renderSheet(true);
 }
-$("#popBtn").onclick = popOutMap;
+
 
 /* ---------- the sheet on a second screen ---------- */
 // The whole panel area (initiative, goals, campaign, items, sheet, spells, notes, dice) and its buttons move together.
@@ -895,7 +900,7 @@ async function popOutSheet() {
     sheetBefore = sheet;
     sheetHolder.hidden = false;
     pview.classList.add("sheetaway");
-    $("#popSheetBtn").textContent = "Show sheet window";
+    sheetPopBtn.busy("Show sheet window");
     renderSheet(true);   // a panel is always showing over there
     mv.fit();
   } finally { sheetBusy = false; }
@@ -908,13 +913,21 @@ function onSheetClosed(wrap, box, dock) {
   wrap.replaceWith(box, dock);
   sheetHolder.hidden = true;
   pview.classList.remove("sheetaway");
-  $("#popSheetBtn").textContent = "Sheet on 2nd screen";
+  sheetPopBtn.busy("");
   if (!popCtl) sheet = sheetBefore;   // back to how it was: the map on its own, unless a panel was open
   setDockHeight();
   if (st) renderSheet(true);
   mv.fit();
 }
-$("#popSheetBtn").onclick = popOutSheet;
+/* …or as tabs in this browser */
+const ptab = (v) => { if (!openTab(`play.html?room=${encodeURIComponent(room)}${v ? `&view=${v}` : ""}`, `dmtable-ptab-${v || "full"}-${room}`)) mapMsg("The tab didn't open. Allow pop-ups for this site, then try again.", 7000); };
+const mapPopBtn = splitPop($("#popBtn"), { what: "the map", labels: { window: "Map on 2nd screen", tab: "Map in a new tab" },
+  titles: { window: "Open the map in its own window so you can put it on a second screen", tab: "Open the map as a tab in this browser" }, onWindow: popOutMap, onTab: () => ptab("map"),
+  more: [{ label: "Your sheet and panels", hint: "Initiative, goals, items, sheet, spells, notes and dice", run: () => ptab("sheet") }, { label: "Everything", hint: "The whole page", run: () => ptab("") }] });
+const sheetPopBtn = splitPop($("#popSheetBtn"), { what: "your sheet", labels: { window: "Sheet on 2nd screen", tab: "Sheet in a new tab" },
+  titles: { window: "Open your sheet, spells, notes and dice in their own window so you can put them on a second screen", tab: "Open your sheet, spells, notes and dice as a tab in this browser" }, onWindow: popOutSheet, onTab: () => ptab("sheet"),
+  more: [{ label: "The map", run: () => ptab("map") }, { label: "Everything", hint: "The whole page", run: () => ptab("") }] });
+if (PVIEW === "sheet") pview.classList.add("split");   // (just the panels: the map is in another tab)
 sheetHolder.addEventListener("click", (e) => {
   const b = e.target.closest("[data-act]");
   if (b?.dataset.act === "show") sheetCtl?.focus();
@@ -985,7 +998,7 @@ $("#oaBox").addEventListener("click", (e) => {
 const splitRoot = document.querySelector(".pview");
 const setSplit = (on) => { splitRoot.classList.toggle("sbs", on); $("#splitBtn").setAttribute("aria-pressed", String(on)); try { localStorage.setItem("splitView", on ? "1" : ""); } catch {} };
 $("#splitBtn").onclick = () => { const on = !splitRoot.classList.contains("sbs"); setSplit(on); if (on && $("#sheet").hidden) document.querySelector('[data-sheet="char"]')?.click(); };
-setSplit((() => { try { return localStorage.getItem("splitView") === "1"; } catch { return false; } })());
+if (!PVIEW) setSplit((() => { try { return localStorage.getItem("splitView") === "1"; } catch { return false; } })());   // (a map-only or sheet-only tab has no side by side)
 
 /* ---------- the DM's look-around photo ---------- */
 /* When the DM shows a 360° photo it opens full screen for everyone. Players can look all around in it (unless the DM has locked the
@@ -1035,7 +1048,7 @@ function useAction(kind, item, extra = {}) {
       const ch = charOf(store.view), g = (ch.gear || []).find((x) => x.id === item.id);
       return { available: ridersFor(ch, g ? weaponOf(g) : null), on: item.riders || [], smite: item.smite || 0 };
     })(),
-    place: (area, done) => {
+    place: PVIEW === "sheet" ? undefined : (area, done) => {   // (a tab with no map can't place an area: the map tab can)
       const meTok = st.ents.find((e) => e.id === me);
       if (!meTok) { done(null); return; }
       const panel = $("#sheet"), covering = !splitRoot.classList.contains("sbs") && !panel.hidden;   // the open panel steps aside so the map shows

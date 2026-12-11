@@ -1,5 +1,9 @@
 import { setupDmLayout } from "./dmlayout.js";
 import { openItemLibrary } from "./itemlib.js";
+import { tacticsFor, tacticsHTML, dangerOf, diceAvg } from "./tactics.js";
+import { pcFromSheet, parseBonus, parseDamageText } from "./actionrules.js";
+import { isCollapsed, setCollapsed } from "./dmlayout.js";
+import { splitPop, openTab } from "./popmenu.js";
 import { withGear, plainStats, hasGearAttacks, isEquipped, creatureWeaponAttack, RARITIES, COINS, COIN_CP, DESC_MAX, priceOf, priceText, payCoins, coinsText, coinsCp, itemMetaHTML } from "./npcgear.js";
 import { homebrewItems, hbState, decide } from "./homebrew.js";
 import { classList, setClasses, canAddClass, prereqText, mcSlots, hitDiceText } from "./multiclass.js";
@@ -7,7 +11,7 @@ import { CLASS_LIST } from "./subclasses.js";
 import { areaFrom } from "./aoe.js";
 import { placeArea } from "./aoeui.js";
 import { oaTriggers, engagedIds, reachFromAttacks, sideOf } from "./engage.js";
-import { weaponOf } from "./gear.js";
+import { weaponOf, gearAttack } from "./gear.js";
 import { featTotals } from "./feats.js";
 import { subclassEffects } from "./subeffects.js";
 import { gearSummary, syncGearFromItems } from "./gear.js";
@@ -563,7 +567,7 @@ async function popOutMap() {
     mapPopDoc = ctl.doc;
     popDocs.add(mapPopDoc);
     mv.watchSize(ctl.win);
-    $("#popMap").textContent = "Show map window";
+    mapPop.busy("Show map window");
     setTab(tab);
     mv.fit();
     toast("The map is open in its own window. Drag it to your other screen.");
@@ -575,12 +579,25 @@ function onPopClosed() {
   popDocs.delete(mapPopDoc);
   mapPopDoc = null;
   mv.watchSize(window);
-  $("#popMap").textContent = "Map on 2nd screen";
+  mapPop.busy("");
   setTab(tab);
   mv.fit();
 }
 
-$("#popMap").onclick = popOutMap;
+/* Any of the DM's screens as a tab in this browser: each tab is a DM page of its own, so they all stay live. */
+const TAB_PAGES = {
+  map: ["?view=map", "The map"], combat: ["?view=combat", "Combat screen"], party: ["?view=full&tab=party", "Party sheets"], inv: ["?view=full&tab=inv", "Inventory"],
+  crea: ["?view=full&tab=crea", "NPCs & Enemies"], camp: ["?view=full&tab=camp", "Campaign"], full: ["?view=full", "Everything"],
+};
+function tabOpen(k) {
+  if (!openTab(`dm.html${TAB_PAGES[k][0]}`, `dmtable-tab-${k}-${room}`)) toast("The tab didn't open. Allow pop-ups for this site, then try again.");   // (not the windows' names: a window and a tab can both be open)
+}
+const moreTabs = (skip) => [
+  { k: "combat", hint: "Initiative and everyone's stat blocks" }, { k: "party", hint: "Every player's character sheet" }, { k: "inv", hint: "" },
+  { k: "crea", hint: "" }, { k: "camp", hint: "" }, { k: "full", hint: "The whole DM screen" }, { k: "map", hint: "Just the map and its tools" },
+].filter((x) => x.k !== skip).map((x) => ({ label: TAB_PAGES[x.k][1], hint: x.hint, run: () => tabOpen(x.k) }));
+const mapPop = splitPop($("#popMap"), { what: "the map", labels: { window: "Map on 2nd screen", tab: "Map in a new tab" },
+  titles: { window: "Open the map in its own window, for a second screen", tab: "Open the map as a tab in this browser" }, onWindow: popOutMap, onTab: () => tabOpen("map"), more: moreTabs("map") });
 mapHolder.addEventListener("click", (e) => {
   const b = e.target.closest("[data-act]");
   if (b?.dataset.act === "show") popCtl?.focus();
@@ -638,6 +655,8 @@ function startCombatPanel(statsEl, ctl) {
     onHpDialog(id) { hpDialog(id); },
     onLink(id, cid) { const e = ent(id); if (e) { e.cid = cid; changed(); } },
     onItems(id) { openInvFor(id); },
+    extraFor: (e) => tacPanelHTML(e),
+    onTacToggle(open) { setCollapsed("tac:panel", !open); scheduleTactics(); },
     rolls: rollHooks,
   });
   loadPcSheets();
@@ -727,7 +746,9 @@ function applyHp(id, delta) {
   changed();
 }
 
-$("#popInit").onclick = openCombat;
+splitPop($("#popInit"), { what: "the initiative tracker", labels: { window: "2nd screen", tab: "New tab" },
+  titles: { window: "Open the initiative tracker and everyone's stat blocks in their own window, for a second screen", tab: "Open the initiative tracker and everyone's stat blocks as a tab in this browser" },
+  onWindow: openCombat, onTab: () => tabOpen("combat"), more: moreTabs("combat") });
 initHolder.addEventListener("click", (e) => {
   const b = e.target.closest("[data-act]");
   if (b?.dataset.act === "show") combatCtl?.focus();
@@ -1207,7 +1228,7 @@ $("#tokList").addEventListener("click", (ev) => {
   }
 });
 
-function renderSide() { renderInit(); renderTokens(); renderCombat(); }
+function renderSide() { renderInit(); renderTokens(); renderCombat(); scheduleTactics(); }
 
 /* ---------- inventory ---------- */
 /* The columns: the party stash, each player, the DM's own, then each NPC or enemy the DM has given an inventory. On an NPC or
@@ -2539,6 +2560,91 @@ document.body.appendChild(oaBar);
 let oaQueue = [];   // enemies' opportunity attacks, waiting for the DM
 const OA_TTL = 180000;
 const gridOf = () => ({ size: state.grid?.size, mapW: state.mapW, mapH: state.mapH });
+
+/* ---------- tactics: suggestions for the DM on an enemy's or NPC's turn (tactics.js works them out) ----------
+   In the side panel's Tactics card, and at the top of that creature's card in the combat window. On a player's turn it shows the
+   next enemy or NPC in the initiative, so you can plan ahead. The suggested target gets a dashed ring on your map (not the players'). */
+const HEALER_CLS = /\b(cleric|druid|bard|paladin)\b/i, CASTER_CLS = /\b(wizard|sorcerer|warlock|cleric|druid|bard|artificer)\b/i;
+const HEAL_SPELLS = /^(cure wounds|healing word|mass healing word|mass cure wounds|heal|mass heal|prayer of healing|aura of vitality|healing spirit)$/i;
+let tacSheets = new Map(), tacSheetsAt = 0, tacQueued = false, tacLast = null, tacLastActor = "", tacTargets = new Set(), tacLoading = false;
+const sheetDocFor = (pid) => { const o = sheets.get(pid); return o?.store?.loaded ? o.store.view : pcSheets.get(pid) || tacSheets.get(pid) || null; };
+async function pullTacSheets() {
+  if (!state?.init?.on || Date.now() - tacSheetsAt < 5000) return;
+  tacSheetsAt = Date.now();
+  try { const r = await call(`sheets/${room}`, { pin }); tacSheets = new Map(Object.entries(r.sheets || {})); scheduleTactics(); } catch { /* next time */ }
+}
+/* What a player's sheet says, for the tactics: armor class, saves, resistances, class, spellcaster or healer, reach, best melee hit. */
+function pcInfo(e) {
+  const sh = sheetDocFor(e.id);
+  if (!sh) return null;
+  const p = pcFromSheet(sh), c = charOf(JSON.parse(JSON.stringify(sh)));
+  const cls = classList(c).map((x) => `${x.cls} ${x.level}`).join(" / ") || String(c.info?.class || "");
+  const atks = (c.gear || []).filter((g) => g.kind === "weapon" && weaponOf(g).type === "melee").map((g) => { const a = gearAttack(c, g); return { bonus: a.bonus, avg: a.parts.reduce((s, x) => s + diceAvg(x.dice), 0) }; });
+  for (const a of c.attacks || []) { const b = parseBonus(a.bonus), d = parseDamageText(a.damage); if (b != null && d.length) atks.push({ bonus: b, avg: d.reduce((s, x) => s + diceAvg(x.dice), 0) }); }
+  return { ac: p.ac, save: p.save, resist: p.resist || [], cls, caster: !!c.cast || CASTER_CLS.test(cls), healer: HEALER_CLS.test(cls) || (sh.spells || []).some((x) => HEAL_SPELLS.test(String(x.name).trim())),
+    reach: (c.gear || []).some((g) => g.kind === "weapon" && weaponOf(g).props.includes("reach")) ? 10 : 5, atk: atks.sort((x, y) => y.avg * 1 - x.avg * 1)[0] || null };
+}
+const fighting = (e) => e && (e.type === "enemy" || e.type === "npc") && !e.down && !(e.hp != null && Number(e.hp) <= 0);
+/* Whose suggestions: the creature whose turn it is, or (on a player's turn) the next enemy or NPC in the order. */
+function tacActor() {
+  const I = state?.init;
+  if (!I?.on || !I.list.length) return null;
+  const cur = ent(I.turnId);
+  if (fighting(cur)) return { actor: cur, label: "" };
+  const i = I.list.findIndex((x) => x.id === I.turnId);
+  for (let k = 1; k < I.list.length; k++) { const e = ent(I.list[(Math.max(0, i) + k) % I.list.length].id); if (fighting(e)) return { actor: e, label: "Next up" }; }
+  return null;
+}
+function computeTactics() {
+  const pick = tacActor();
+  if (!pick) return null;
+  const lib = creaturesCache || [];
+  const o = { ents: state.ents.filter((e) => e.type !== "object"), g: gridOf(), creatureOf: (e) => gearedCreature(e, lib), pcOf: pcInfo, spellOf: (n) => library.find(n), reacted: state.reacted || {}, init: state.init };
+  const res = tacticsFor({ ...o, actor: pick.actor });
+  const foes = state.init.list.map((x) => ent(x.id)).filter((e) => fighting(e) && e.type === "enemy");
+  const danger = dangerOf(o, foes.map((a) => tacticsFor({ ...o, actor: a, light: true })));
+  return { ...pick, res, danger, html: tacticsHTML(res, { danger, label: pick.label }) };
+}
+const tacPanelOpen = () => !isCollapsed("tac:panel");
+/* The block at the top of that creature's card in the combat window. */
+function tacPanelHTML(e) {
+  if (!tacLast || tacLast.actor.id !== e.id) return "";
+  return `<details class="cs-tac" data-tacpanel ${tacPanelOpen() ? "open" : ""}><summary>Tactics${tacLast.label ? ` <small>(${esc(tacLast.label.toLowerCase())})</small>` : ""} <small class="hint">for you only</small></summary>${tacLast.html}</details>`;
+}
+function scheduleTactics() {
+  if (tacQueued) return;
+  tacQueued = true;
+  setTimeout(() => { tacQueued = false; renderTactics(); }, 150);
+}
+function renderTactics() {
+  const card = $("#tacCard"), rail = document.querySelector('.siderail [data-rail="tacCard"]');
+  if (!card || !state) return;
+  const on = !!state.init?.on && !!tacActor();
+  const folded = card.classList.contains("is-collapsed"), sideHidden = !!document.querySelector(".app.side-min");
+  const wanted = on && (!folded || (combatPanel && tacPanelOpen()));
+  if (on && !creaturesCache && !tacLoading) { tacLoading = true; ensureCreatures().list().then((l) => { creaturesCache = l; }).catch(() => {}).finally(() => { tacLoading = false; scheduleTactics(); }); }
+  if (on) pullTacSheets();
+  const t = wanted ? computeTactics() : null;
+  card.hidden = !on;
+  if (rail) rail.hidden = !on;
+  const before = tacLast?.html || "";
+  tacLast = t;
+  if (t) {
+    $("#tacBody").innerHTML = t.html;
+    $("#tacHint").textContent = t.label ? `Next up: ${t.actor.name}` : `${t.actor.name}'s turn`;
+    if (t.actor.id !== tacLastActor) { card.classList.add("flash"); setTimeout(() => card.classList.remove("flash"), 1600); }   // (a new turn: draw the eye)
+    tacLastActor = t.actor.id;
+  } else if (!on) { $("#tacBody").innerHTML = ""; tacLastActor = ""; }
+  const show = t && ((!folded && !sideHidden) || (combatPanel && tacPanelOpen())) ? [t.res.plan?.targetId, ...(t.res.plan?.ids || [])].filter(Boolean) : [];
+  tacTargets = new Set(show);
+  applyTac($("#stage"));
+  for (const d of popDocs) applyTac(d.body);
+  if (combatPanel && (t?.html || "") !== before) renderCombat();
+}
+const applyTac = (root) => root?.querySelectorAll?.(".tok[data-id]").forEach((el) => el.classList.toggle("tac-target", tacTargets.has(el.dataset.id)));
+new MutationObserver(() => applyTac($("#stage"))).observe($("#stage"), { childList: true, subtree: true });
+new MutationObserver((list) => { if (list.some((m) => m.oldValue?.includes("is-collapsed") !== $("#tacCard").classList.contains("is-collapsed"))) scheduleTactics(); })
+  .observe($("#tacCard"), { attributes: true, attributeFilter: ["class"], attributeOldValue: true });   // (folded or unfolded: the ring on the map follows)
 const pcReach = (pid) => { const o = sheets.get(pid); if (!o?.store?.loaded) return 5; return (charOf(o.store.view).gear || []).some((g) => g.kind === "weapon" && weaponOf(g).props.includes("reach")) ? 10 : 5; };
 const reachOf = (e) => (e.type === "pc" ? pcReach(e.id) : Number(e.reach) || 5);
 let engagedNow = new Set();
@@ -2694,6 +2800,8 @@ $("#leave").onclick = () => {
     pullActs();
     setInterval(pullActs, 3000);
     if (VIEW === "combat") enterCombatView();
+    const startTab = new URLSearchParams(location.search).get("tab");
+    if (VIEW === "full" && startTab && TABS[startTab]) setTab(startTab);
   } catch (err) {
     if (err.status === 401 || err.status === 404) {
       localStorage.removeItem("dmTable");

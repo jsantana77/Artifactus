@@ -1219,3 +1219,59 @@ h4.gh small{color:var(--mute);font-weight:400}
 .imore .ifull{display:block;white-space:pre-line}
 details.inote{display:block;color:var(--mute);font-size:.85em}
 details.sc-more{display:block}
+
+/* ---------- Tactics: suggestions for the DM in combat ---------- */
+#tacCard .card-head .hint{margin-left:auto;font-size:.8rem}
+.tac{display:grid;gap:.45rem;font-size:.92rem}
+.tac p{margin:0}
+.tac-who small{color:var(--mute)}
+.tac-next{display:inline-block;font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--brass-ink);background:var(--brass);border-radius:99px;padding:.05rem .45rem;vertical-align:.1em}
+.tac-plan{border-left:3px solid var(--brass);padding:.35rem .55rem;background:rgba(212,170,92,.08);border-radius:0 8px 8px 0;font-weight:600;line-height:1.4}
+.tac-tgt{width:100%;border-collapse:collapse;font-size:.82rem}
+.tac-tgt th{text-align:left;color:var(--mute);font-weight:600;padding:.15rem .3rem;border-bottom:1px solid var(--line)}
+.tac-tgt td{padding:.25rem .3rem;border-bottom:1px solid var(--line);vertical-align:top}
+.tac-tgt td small{display:block;color:var(--mute);font-size:.78rem}
+.tac-tgt td:nth-child(n+3){white-space:nowrap;text-align:right}
+.tac-tgt th:nth-child(n+3){text-align:right}
+.tac-tgt tr.best td{background:rgba(212,170,92,.1)}
+.tac-tgt tr.best td:first-child b{color:var(--brass)}
+.tac-tgt tr.out td{color:var(--mute)}
+.tac-notes{margin:0;padding-left:1.1rem;display:grid;gap:.25rem;color:var(--text)}
+.tac-notes li::marker{color:var(--mute)}
+.tac-notes .tn-move::marker{color:#e0707c}
+.tac-notes .tn-area::marker,.tac-notes .tn-legend::marker{color:#ff9a3c}
+.tac-morale{color:#f0c060}
+.tac-fight{border-top:1px solid var(--line);padding-top:.35rem;display:grid;gap:.2rem;color:var(--mute);font-size:.86rem}
+.tac-risk{color:var(--bad)!important;font-weight:600}
+.tac-advice{color:var(--text)}
+.cs-tac{margin:.2rem 0 .6rem;border:1px solid rgba(212,170,92,.45);border-radius:10px;padding:.35rem .6rem;background:rgba(212,170,92,.05)}
+.cs-tac>summary{cursor:pointer;font-weight:700;color:var(--brass)}
+.cs-tac>summary small{font-weight:400}
+.cs-tac[open]>summary{margin-bottom:.4rem}
+/* the suggested target on the DM's map */
+.tok.tac-target::before{content:"";position:absolute;inset:calc(var(--s)*-.34);border-radius:50%;border:calc(var(--s)*.06) dashed #f0c060;pointer-events:none;animation:tacspin 9s linear infinite}
+.tok.otok.tac-target::before{border-radius:26%}
+@keyframes tacspin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.tok.tac-target::before{animation:none}}
+#tacCard.flash{animation:colflash 1.6s ease}
+
+/* ---------- a window or a tab: the "on a 2nd screen" buttons and their ▾ menu ---------- */
+.splitbtn{display:inline-flex;align-items:stretch;gap:0;flex:0 0 auto}
+.splitbtn[hidden]{display:none}
+.splitbtn>.btn:first-child{border-top-right-radius:0;border-bottom-right-radius:0}
+.splitbtn>.splitmore{border-top-left-radius:0;border-bottom-left-radius:0;border-left-width:0;padding-left:.45rem;padding-right:.45rem;min-width:0}
+.splitmore .smlabel{display:none;margin-right:.35rem}
+body[data-view="combat"] #popMapWrap .splitmore,body[data-view="map"] #popMapWrap .splitmore{border-radius:inherit;border-left-width:1px;border-radius:8px}
+body[data-view="combat"] #popMapWrap .smlabel,body[data-view="map"] #popMapWrap .smlabel{display:inline}
+.popmenu{position:fixed;z-index:1000;min-width:15rem;max-width:min(22rem,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.5);padding:.35rem;display:grid;gap:.1rem}
+.popmenu .pmhead{margin:.3rem .5rem .15rem;color:var(--mute);font-size:.78rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em}
+.popmenu .pmfoot{margin:.35rem .5rem .2rem;color:var(--mute);font-size:.78rem}
+.popmenu button{display:grid;gap:.05rem;text-align:left;background:none;border:0;border-radius:8px;padding:.4rem .55rem .4rem 1.7rem;color:var(--text);cursor:pointer;position:relative;font:inherit}
+.popmenu button:hover,.popmenu button:focus-visible{background:rgba(212,170,92,.12);outline:none}
+.popmenu button small{color:var(--mute);font-size:.8rem}
+.popmenu button[aria-checked="true"]::before{content:"✓";position:absolute;left:.55rem;top:.4rem;color:var(--brass);font-weight:700}
+
+/* the player page as a tab of its own: just the map, or just the sheet and panels */
+body[data-pview="sheet"] #mapWrap,body[data-pview="sheet"] #splitBtn,body[data-pview="sheet"] #popSheetBtnWrap{display:none!important}
+body[data-pview="map"] #sheet,body[data-pview="map"] #dock,body[data-pview="map"] #splitBtn,body[data-pview="map"] #popBtnWrap{display:none!important}
+body[data-pview="sheet"] #fitBtn{display:none!important}

@@ -162,6 +162,7 @@ export function mountCombatPanel(el, h) {
   bindOpenState(el, openMap);
   bindCardRolls(el, h.rolls || {});   // tap-to-roll on the creature cards
 
+  el.addEventListener("toggle", (e) => { if (e.target.matches?.("[data-tacpanel]")) h.onTacToggle?.(e.target.open); }, true);   // (the Tactics block folded or opened)
   el.addEventListener("click", (e) => {
     const m = e.target.closest("[data-mode]");
     if (m) { h.onMode(m.dataset.mode); return; }
@@ -188,6 +189,7 @@ export function mountCombatPanel(el, h) {
         ${(e.type === "npc" || e.type === "enemy") && h.onItems ? `<button type="button" class="btn small ghost cs-items" data-items title="What it carries">Items${(items || []).length ? ` (${items.length})` : ""}</button>` : ""}
       </div>
       ${hpBlock(e)}
+      ${h.extraFor?.(e) || ""}
       ${inner}
     </section>`;
   }

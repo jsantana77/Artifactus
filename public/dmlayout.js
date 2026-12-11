@@ -21,7 +21,7 @@ export function collapsible(root, rules) {
     const key = r.key(el), head = key && r.head(el);
     if (!key || !head) return;
     if (el.dataset.ckey !== key) el.dataset.ckey = key;
-    const kind = r.kind === "col" ? "ccol" : r.kind === "custom" ? "ccustom" : "cbody";
+    const kind = r.kind === "col" ? "cfold-col" : r.kind === "custom" ? "cfold-custom" : "cfold";   // (not "cbody": the character sheet's sections use that)
     if (!el.classList.contains(kind)) el.classList.add(kind);
     if (head !== el && !head.classList.contains("chead") && el.contains(head)) head.classList.add("chead");
     let btn = [...head.querySelectorAll(":scope > [data-ctog]")].find((b) => b.dataset.ctog === key);
