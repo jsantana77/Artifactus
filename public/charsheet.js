@@ -1,11 +1,12 @@
 import { hbActive, hbState, gearNeedsOk, raceNeedsOk, classNeedsOk } from "./homebrew.js";
-import { classList, levelIn, totalLevel, setClasses, canAddClass, prereqText, whoText } from "./multiclass.js";
+import { classList, levelIn, totalLevel, setClasses, canAddClass, prereqText, whoText, hitDiceText } from "./multiclass.js";
+import { classInfo } from "./levelup.js";
 import { CLASS_FEATURES, classEffects, classEffectText, classResources, spend, rest, rageDamage, sneakDice, martialDie } from "./classfeatures.js";
 import { FEATS, FEAT_GROUPS, featById, featApplied, featTotals, effSaves, addFeat, removeFeat, setFeatPick } from "./feats.js";
 import { initiativeOf, passiveOf } from "./subeffects.js";
 import { subclassEffects, subclassEffectText } from "./subeffects.js";
 import { subclassFeatures } from "./subfeatures.js";
-import { gearAttack, gearEffects, gearSummary, MASTERY, weaponOf } from "./gear.js";
+import { gearAttack, gearEffects, gearSummary, MASTERY, weaponOf, acOf } from "./gear.js";
 import { itemMetaHTML, addOwnItem, removeOwnItem, ITEMS_MAX } from "./npcgear.js";
 import { ridersFor, smiteDice } from "./riders.js";
 import { openGearBuilder } from "./gearui.js";
@@ -38,7 +39,7 @@ export const blankChar = () => ({
   abilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
   saves: { str: false, dex: false, con: false, int: false, wis: false, cha: false },
   skills: {},
-  combat: { ac: 10, speed: "30 ft", initMisc: 0, hitDice: "", deathS: 0, deathF: 0, inspiration: false, tempHp: 0, hp: null, maxHp: null },
+  combat: { ac: 10, acMode: "", speed: "30 ft", initMisc: 0, hitDice: "", deathS: 0, deathF: 0, inspiration: false, tempHp: 0, hp: null, maxHp: null },
   cast: "",
   attacks: [],
   text: { features: "", profs: "", traits: "", ideals: "", bonds: "", flaws: "", backstory: "" },
@@ -61,6 +62,32 @@ export function charOf(d) {
 }
 
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+
+/* Maximum hit points from the character's classes: the first class's hit die in full at level 1, then each level's die (its
+   average rounded up, or rolled), each level plus Constitution and any race, subclass or feat bonus a level (never below 1 a
+   level). Null when a class isn't one the app knows. roll(rng) rolls the dice after level 1. */
+export function hpPlan(c) {
+  const list = classList(c);
+  if (!list.length) return null;
+  const infos = list.map((e) => ({ e, info: classInfo(e.cls, e.sub) }));
+  if (infos.some((x) => !x.info)) return null;
+  const ab = effAbilities(c), con = Math.floor(((Number(ab.con) || 10) - 10) / 2);
+  const extra = (raceView(c)?.hp || 0) + (subclassEffects(c).hpPerLevel || 0) + (featTotals(c).hpPerLevel || 0);
+  const levels = [];   // the hit die of every level, the first one first
+  infos.forEach((x, i) => { for (let k = 0; k < x.e.level; k++) levels.push(x.info.die); });
+  if (!levels.length) return null;
+  const per = (v) => Math.max(1, v + con + extra);
+  const avg = levels.reduce((s, d, i) => s + per(i === 0 ? d : Math.floor(d / 2) + 1), 0);
+  return {
+    levels, con, extra, avg,
+    roll(rng) {
+      const rolls = levels.slice(1).map((d) => rng(d));
+      const total = per(levels[0]) + rolls.reduce((s, v) => s + per(v), 0);
+      const dice = [`${levels[0]} (level 1)`, ...rolls.map((v, i) => `d${levels[i + 1]}:${v}`)];
+      return { total, detail: `${dice.join(", ")}; ${con >= 0 ? "+" : "−"}${Math.abs(con)} Con${extra ? ` and +${extra}` : ""} a level` };
+    },
+  };
+}
 export const mod = (score) => Math.floor(((Number(score) || 10) - 10) / 2);
 export const profBonus = (level) => 2 + Math.floor((clamp(Number(level) || 1, 1, 20) - 1) / 4);
 const sg = (n) => (n >= 0 ? "+" : "−") + Math.abs(n);
@@ -278,6 +305,17 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
     `<button type="button" class="pip ${n > i ? "" : "used"}" data-act="ds" data-k="${key}" data-i="${i}"
       aria-label="${key === "deathS" ? "Death save success" : "Death save failure"} ${i + 1}, ${n > i ? "marked" : "empty"}" aria-pressed="${n > i}"></button>`).join("");
 
+  /* Rolling ability scores (4d6, drop the lowest) or the standard array, then choosing which score goes where. */
+  let abGen = null;   // { how, vals: [{ v, detail }], assign: ["str", ...] }
+  const abilityGen = () => {
+    if (!abGen) return `<div class="abtools"><button type="button" class="btn small" data-act="abroll">Roll ability scores (4d6, drop the lowest)</button>
+      <button type="button" class="btn small ghost" data-act="abarray">Standard array (15, 14, 13, 12, 10, 8)</button></div>`;
+    return `<div class="abgen"><p class="hint">${abGen.how === "roll" ? "Rolled (your DM sees the roll)" : "The standard array"}. Choose where each one goes; these are your base scores, and your race's bonuses are added on top.</p>
+      <div class="abgenrow">${abGen.vals.map((x, i) => `<label class="cf"><span><b>${x.v}</b>${x.detail ? ` <small>${esc(x.detail)}</small>` : ""}</span>
+        <select data-abas="${i}" aria-label="Where ${x.v} goes">${ABIL.map(([k, n]) => `<option value="${k}" ${abGen.assign[i] === k ? "selected" : ""}>${n}</option>`).join("")}</select></label>`).join("")}</div>
+      <div class="atkbtns"><button type="button" class="btn small primary" data-act="abuse">Use these scores</button><button type="button" class="btn small ghost" data-act="abcancel">Cancel</button></div></div>`;
+  };
+
   const hpHTML = () => {
     if (!hp) return "";
     const h = hp.get();
@@ -293,6 +331,13 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
         <input type="number" inputmode="numeric" data-f="hpmax" placeholder="Max" aria-label="Maximum HP" value="${h.maxHp ?? ""}">
         <button class="btn" type="button" data-act="sethp">Set</button></div>
       </details>
+      ${(() => {
+        const plan = hpPlan(charOf(store.view));
+        if (!plan) return "";
+        return `<div class="hpcalc"><span>From your class${plan.levels.length > 1 ? "es" : ""} and Constitution: <b>${plan.avg}</b> on average</span>
+          ${h.maxHp !== plan.avg ? `<button class="btn small" type="button" data-act="hpavg" title="Set your maximum hit points to the average">Use ${plan.avg}</button>` : ""}
+          ${plan.levels.length > 1 ? '<button class="btn small" type="button" data-act="hproll" title="Roll a hit die for every level after the first (your DM sees the roll)">Roll the dice</button>' : ""}</div>`;
+      })()}
       <p class="msg" role="status">${esc(hpMsg)}</p>
     </div>`;
   };
@@ -314,11 +359,21 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
 
     const combat = `${hpHTML()}
       <div class="cgrid">
-        ${number("Armor class", "combat.ac", cb.ac, 0, 40).replace("</label>", '<small class="acb" data-acb></small></label>')}
+        ${(() => {
+          const acr = acOf(c);
+          if (acr.auto) return `<div class="cf acauto"><span>Armor class</span><div class="acrow"><b class="acnum" data-acnum>${acr.ac}</b>
+            <button type="button" class="btn small ghost" data-act="acmode" data-m="typed" title="Type your armor class yourself instead">Type it</button></div>
+            <small class="acb" data-acparts>${esc(acr.parts.join(" "))}${acr.notes.length ? `<br>${esc(acr.notes.join(" "))}` : ""}</small></div>`;
+          return `<div class="acwrap">${number("Armor class", "combat.ac", cb.ac, 0, 40).replace("</label>", '<small class="acb" data-acb></small></label>')}
+            <button type="button" class="btn small ghost acwork" data-act="acmode" data-m="auto" title="${esc(acr.parts.join(" "))}">Work it out: <b data-acwork>${acr.computed}</b></button></div>`;
+        })()}
         ${text("Speed", "combat.speed", cb.speed, 'maxlength="30"').replace("</label>", '<small class="acb" data-spb></small></label>')}
         ${number("Initiative bonus", "combat.initMisc", cb.initMisc, -10, 20)}
         ${number("Temp HP", "combat.tempHp", cb.tempHp, 0, 999)}
-        ${text("Hit dice", "combat.hitDice", cb.hitDice, 'maxlength="30" placeholder="e.g. 3d8"')}
+        ${(() => {
+          const hd = hitDiceText(classList(c));
+          return text("Hit dice", "combat.hitDice", cb.hitDice, `maxlength="30" placeholder="${esc(hd || "e.g. 3d8")}"`).replace("</label>", hd && hd !== String(cb.hitDice || "").trim() ? `<small class="acb">From your class: ${esc(hd)} <button type="button" class="btn small ghost" data-act="hdfill">Use</button></small></label>` : "</label>");
+        })()}
       </div>
       <div class="cstats">
         <div><span>Initiative</span>${rollBtn("init", "Initiative")}</div>
@@ -332,7 +387,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
         <button class="btn small" type="button" data-act="deathroll">Roll a death save</button>
       </div>`;
 
-    const abilities = `<div class="abils">${ABIL.map(([k, name]) => `
+    const abilities = `${abilityGen()}<div class="abils">${ABIL.map(([k, name]) => `
       <div class="abil">
         <label class="cf"><span>${name}</span>
           <input type="number" inputmode="numeric" data-p="abilities.${k}" data-t="num" data-min="1" data-max="30" value="${c.abilities[k]}"></label>
@@ -382,8 +437,8 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
           ${onUse ? `<button class="rollbtn use" type="button" data-act="guse" title="Choose who to attack, and the dice roll themselves"${live}>On a target…</button>` : ""}
           ${g.from ? "" : '<button class="btn small ghost" type="button" data-act="gedit">Edit</button>'}</div></div>`;
     }).join("");
-    const weaponsAll = `<div class="gearlist">${gearRows || '<p class="hint">No weapons, shields or foci yet.</p>'}</div>
-      ${(c.gear || []).length < 30 ? '<button class="btn small primary" type="button" data-act="gadd">Add a weapon, shield or focus…</button>' : ""}
+    const weaponsAll = `<div class="gearlist">${gearRows || '<p class="hint">No weapons, armor, shields or foci yet.</p>'}</div>
+      ${(c.gear || []).length < 30 ? '<button class="btn small primary" type="button" data-act="gadd">Add a weapon, armor, shield or focus…</button>' : ""}
       <h4 class="gh">Other attacks <small>(typed by hand: unarmed strikes, spells, anything else)</small></h4>${attacks}`;
 
     const casting = `<div class="cgrid">
@@ -455,6 +510,10 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
       const add = ftNow.speed + cxNow.speed, from = [...cxNow.speedFrom, ...ftNow.speedFrom];
       el.innerHTML = add ? `+${add} ft ${esc(from.join(", "))}${Number.isFinite(base) ? ` <b>= ${base + add} ft</b>` : ""}` : "";
     });
+    const acNow = acOf(c);
+    root.querySelectorAll("[data-acnum]").forEach((el) => { el.textContent = acNow.ac; });
+    root.querySelectorAll("[data-acwork]").forEach((el) => { el.textContent = acNow.computed; });
+    root.querySelectorAll("[data-acparts]").forEach((el) => { el.innerHTML = `${esc(acNow.parts.join(" "))}${acNow.notes.length ? `<br>${esc(acNow.notes.join(" "))}` : ""}`; });
     root.querySelectorAll("[data-acb]").forEach((el) => {
       el.innerHTML = [gfx.ac ? `+${gfx.ac} ${esc(gfx.acFrom)} <b>= ${(Number(c.combat.ac) || 0) + gfx.ac}</b>` : "",
         sxNow.unarmored ? `Without armor: <b>${13 + mod(eff.dex)}</b> (Draconic Resilience)` : "",
@@ -760,6 +819,14 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
 
   const onEdit = (e) => {
     const el = e.target;
+    if (el.dataset.abas !== undefined) {
+      if (e.type !== "change" || !abGen) return;
+      const i = Number(el.dataset.abas), j = abGen.assign.indexOf(el.value);
+      if (j >= 0 && j !== i) abGen.assign[j] = abGen.assign[i];
+      abGen.assign[i] = el.value;
+      render(true);
+      return;
+    }
     if (el.dataset.mc !== undefined || el.dataset.mcnew !== undefined) { classEdit(el, e.type); return; }   // the classes
     if (el.dataset.fcustom) {   // a homebrew feat's name or text
       const id = el.closest("[data-fi]")?.dataset.fi, f = el.dataset.fcustom;
@@ -860,6 +927,43 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
     if (act === "rollatk" || act === "rolldmg") { (act === "rollatk" ? rollAttack : rollDamage)(b.closest("[data-id]").dataset.id); return; }
     if (act === "useatk") { const a = charOf(store.view).attacks.find((x) => x.id === b.closest("[data-id]").dataset.id); if (a) onUse(a); return; }
     if (act === "deathroll") { rollDeathSave(); return; }
+    if (act === "acmode") {   // armor class: worked out from armor, or typed
+      const m = b.dataset.m, now = acOf(charOf(store.view));
+      store.mutate((d) => { const cb = charOf(d).combat; if (m === "typed" && now.auto) cb.ac = Math.max(0, now.computed - gearEffects(charOf(d)).ac); cb.acMode = m; });
+      return;
+    }
+    if (act === "hdfill") { const hd = hitDiceText(classList(charOf(store.view))); if (hd) store.mutate((d) => { charOf(d).combat.hitDice = hd; }); return; }
+    if (act === "hpavg" || act === "hproll") {
+      const plan = hpPlan(charOf(store.view));
+      if (!plan || !hp) return;
+      let max = plan.avg, note = `Average for your classes: ${plan.avg}.`;
+      if (act === "hproll") {
+        const r = plan.roll(rand);
+        max = r.total; note = `Rolled ${r.total}.`;
+        announce({ label: "Maximum hit points", total: r.total, detail: r.detail, nat: null, kind: "check" });
+      }
+      const h = hp.get(), cur = h.hp == null || h.maxHp == null || h.hp >= h.maxHp ? max : Math.min(h.hp, max);   // (at full health, they stay at full)
+      (async () => { hpMsg = `${note} ${await hp.set(cur, max)}`; refresh(); })();
+      return;
+    }
+    if (act === "abroll" || act === "abarray") {
+      if (act === "abroll") {
+        const vals = Array.from({ length: 6 }, () => { const d = [rand(6), rand(6), rand(6), rand(6)].sort((x, y) => y - x); return { v: d[0] + d[1] + d[2], detail: `${d.slice(0, 3).join("+")} (dropped ${d[3]})` }; });
+        abGen = { how: "roll", vals, assign: ABIL.map(([k]) => k) };
+        announce({ label: "Ability scores (4d6, drop the lowest)", total: vals.reduce((s2, x) => s2 + x.v, 0), detail: vals.map((x) => x.v).join(", "), nat: null, kind: "check" });
+      } else abGen = { how: "array", vals: [15, 14, 13, 12, 10, 8].map((v) => ({ v, detail: "" })), assign: ABIL.map(([k]) => k) };
+      open.add("abilities");
+      render(true);
+      return;
+    }
+    if (act === "abcancel") { abGen = null; render(true); return; }
+    if (act === "abuse" && abGen) {
+      const g = abGen;
+      store.mutate((d) => { const ab = charOf(d).abilities; g.vals.forEach((x, i) => { ab[g.assign[i]] = x.v; }); });
+      abGen = null;
+      render(true);
+      return;
+    }
     if (act.startsWith("eq")) { equipAct(act, b); return; }
     if (act === "skill") {
       const k = b.dataset.k;

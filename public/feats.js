@@ -272,12 +272,14 @@ function applyOne(out, f, picks) {
         if (ch.key === "skills") out.skills[s] = 1; else if (ch.key === "skillup") out.skillUp[s] = 1; else out.expert[s] = 2;
       }
     } else if (ch.kind === "opt" && ch.key === "style" && v === "archery") out.archery = true;
+    else if (ch.kind === "opt" && ch.key === "style" && v === "defense") out.defense = true;   // (+1 AC in armor)
   }
   if (f.save && saveAbil) out.saves[saveAbil] = true;
   out.init += f.init; if (f.initProf) out.initProf = true;
   if (f.speed) { out.speed += f.speed; out.speedFrom.push(f.name); }
   out.passive += f.passive; out.hpPerLevel += f.hp;
   if (f.archery) out.archery = true;
+  if (/-defense$/.test(f.id || "")) out.defense = true;
   if (f.allSkills) out.allSkills = true;
   if (f.id === "p14-sharpshooter") out.sharpshooter = true;          // −5 to hit, +10 damage with ranged weapons (a switch on the weapon)
   if (f.id === "p14-great-weapon-master") out.gwm14 = true;          // the same with heavy melee weapons

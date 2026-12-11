@@ -3,7 +3,7 @@
    campaigns on their account. Search, filter by kind and rarity, preview, and add a copy. It works like the monster library.
    A DM adds to any column of the Inventory tab; a player adds to their own character's equipment, before they join a campaign. */
 import { esc, call, getAccount, uid } from "./common.js";
-import { WEAPONS, weaponById, gearSummary } from "./gear.js";
+import { WEAPONS, weaponById, gearSummary, armorById } from "./gear.js";
 import { RARITIES, rarityName, priceText, DESC_MAX, COINS } from "./npcgear.js";
 
 let data = null;
@@ -90,6 +90,8 @@ export function itemFromEntry(e, o = {}, all = []) {
   const more = String(e.stats || "").split(" · ").filter((p) => p && !/in a bundle$/.test(p) && !low.includes(p.toLowerCase().replace(/\.$/, "")));
   if (more.length) note = [note.trim(), more.map((p) => (/^\d[\d.,]*\s*lb\.$/.test(p) ? `Weight: ${p}` : p[0].toUpperCase() + p.slice(1))).join(" · ")].filter(Boolean).join("\n\n");
   if (note.trim()) it.note = note.trim().slice(0, DESC_MAX);
+  const armorId = e.cat === "armor" ? pick || e.armorBase || (e.armor?.base ? e.id : "") : "";
+  if (armorById(armorId)) it.gear = { kind: "armor", base: armorId, magic: Number(e.armor?.magic) || 0, name: it.name.slice(0, 60), ...(e.id === "m-mithral-armor" ? { light: true } : {}) };   // (its AC counts on the sheet)
   if (e.gear) {
     const g = JSON.parse(JSON.stringify(e.gear));
     if (pick && g.kind === "weapon") g.base = pick;

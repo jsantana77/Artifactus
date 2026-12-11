@@ -74,6 +74,17 @@ const WEAP = Object.fromEntries(WEAPONS.map((w) => [w.id, w]));
 export const weaponById = (id) => WEAP[id] || null;
 export const WEAPON_GROUPS = [["simple", "melee", "Simple melee"], ["simple", "ranged", "Simple ranged"], ["martial", "melee", "Martial melee"], ["martial", "ranged", "Martial ranged"]];
 
+/* Armor: [id, name, base AC, Dexterity ("full", "max2" or "none"), weight class, Strength needed, disadvantage on Stealth] */
+const A = [
+  ["padded-armor", "Padded Armor", 11, "full", "light", 0, true], ["leather-armor", "Leather Armor", 11, "full", "light", 0, false], ["studded-leather-armor", "Studded Leather Armor", 12, "full", "light", 0, false],
+  ["hide-armor", "Hide Armor", 12, "max2", "medium", 0, false], ["chain-shirt", "Chain Shirt", 13, "max2", "medium", 0, false], ["scale-mail", "Scale Mail", 14, "max2", "medium", 0, true],
+  ["breastplate", "Breastplate", 14, "max2", "medium", 0, false], ["half-plate-armor", "Half Plate Armor", 15, "max2", "medium", 0, true],
+  ["ring-mail", "Ring Mail", 14, "none", "heavy", 0, true], ["chain-mail", "Chain Mail", 16, "none", "heavy", 13, true], ["splint-armor", "Splint Armor", 17, "none", "heavy", 15, true], ["plate-armor", "Plate Armor", 18, "none", "heavy", 15, true],
+];
+export const ARMORS = A.map(([id, name, ac, dex, type, str, stealth]) => ({ id, name, ac, dex, type, str, stealth }));
+const ARM = Object.fromEntries(ARMORS.map((a) => [a.id, a]));
+export const armorById = (id) => ARM[id] || null;
+
 export const FOCI = [
   { id: "arcane", name: "Arcane focus", hint: "crystal, orb, rod, staff or wand" },
   { id: "druidic", name: "Druidic focus", hint: "sprig of mistletoe, wooden staff or yew wand" },
@@ -88,7 +99,7 @@ const str = (v, n) => String(v ?? "").slice(0, n);
 const int = (v, lo, hi, d = 0) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
 const idOk = (v) => String(v ?? "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24);   // (letters and digits only, like the server's ids)
 function cleanGear0(g) {
-  const kind = ["weapon", "shield", "focus"].includes(g?.kind) ? g.kind : "weapon";
+  const kind = ["weapon", "shield", "focus", "armor"].includes(g?.kind) ? g.kind : "weapon";
   const out = { id: idOk(g?.id) || Math.random().toString(36).slice(2, 10), from: idOk(g?.from), kind, base: "", name: str(g?.name, 60).trim(), magic: int(g?.magic, 0, 3), note: str(g?.note, 200) };
   if (kind === "weapon") {
     out.base = WEAP[g?.base] ? g.base : "";
@@ -108,6 +119,10 @@ function cleanGear0(g) {
   } else {
     out.equipped = g?.equipped !== false;
     if (kind === "focus") { out.base = FOCI.some((f) => f.id === g?.base) ? g.base : "other"; out.focusDc = !!g?.focusDc; }
+    if (kind === "armor") {
+      out.base = ARM[g?.base] ? g.base : "chain-mail";
+      if (g?.light) out.light = true;   // (mithral: no Strength needed, no disadvantage on Stealth)
+    }
   }
   if (!out.name) out.name = defaultName(out);
   return out;
@@ -121,7 +136,7 @@ export const cleanGearList = (list) => (Array.isArray(list) ? list : []).slice(0
 
 /* "Longsword +1", "Shield +2", "Arcane focus" */
 export function defaultName(g) {
-  const base = g.kind === "shield" ? "Shield" : g.kind === "focus" ? (FOCI.find((f) => f.id === g.base)?.name || "Focus") : (WEAP[g.base]?.name || "Weapon");
+  const base = g.kind === "shield" ? "Shield" : g.kind === "armor" ? (ARM[g.base]?.name || "Armor") : g.kind === "focus" ? (FOCI.find((f) => f.id === g.base)?.name || "Focus") : (WEAP[g.base]?.name || "Weapon");
   return `${base}${g.magic ? ` +${g.magic}` : ""}`;
 }
 
@@ -179,9 +194,55 @@ export function gearEffects(c) {
   return out;
 }
 
+/* Armor class, worked out: the best of the armor they have equipped (its AC, Dexterity up to its limit, its magic) or, without
+   armor, 10 + Dexterity, Unarmored Defense or Draconic Resilience; then an equipped shield and the Defense fighting style.
+   It's used when the sheet's AC is set to work itself out: on its own as soon as armor is equipped, unless the player chose to
+   type their AC (combat.acMode "typed"), or always if they chose "auto". Returns { ac, auto, computed, parts, notes, canAuto }. */
+export function acOf(c) {
+  const ab = effAbilities(c), dex = modOf(ab.dex), fx = gearEffects(c), cx = classEffects(c), sx = subclassEffects(c), ft = featTotals(c);
+  const worn = (c?.gear || []).filter((g) => g.kind === "armor" && g.equipped !== false && hbActive(g) && ARM[g.base]);
+  const shield = fx.ac > 0;
+  let best = null;
+  for (const g of worn) {
+    const a = ARM[g.base], d = a.dex === "full" ? dex : a.dex === "max2" ? Math.min(2, dex) : 0, m = Number(g.magic) || 0;
+    const v = a.ac + d + m;
+    if (!best || v > best.v) best = { v, g, a, d, m };
+  }
+  const parts = [], notes = [];
+  let base;
+  if (best) {
+    base = best.v;
+    parts.push(`${best.a.ac} ${best.a.name}`);
+    if (best.d) parts.push(`${best.d > 0 ? "+" : "−"}${Math.abs(best.d)} Dex${best.a.dex === "max2" && dex > 2 ? " (max 2)" : ""}`);
+    if (best.m) parts.push(`+${best.m} magic`);
+    if (ft.defense) { base += 1; parts.push("+1 Defense"); }
+    if (!best.g.light && best.a.str && (Number(ab.str) || 10) < best.a.str) notes.push(`${best.g.name} needs Strength ${best.a.str}: your speed drops by 10 ft.`);
+    if (!best.g.light && best.a.stealth) notes.push(`${best.g.name}: disadvantage on Stealth checks.`);
+  } else {
+    const opts = [{ v: 10 + dex, p: ["10 base", `${dex >= 0 ? "+" : "−"}${Math.abs(dex)} Dex`] }];
+    if (cx.unarmored && !(cx.unarmored === "wis" && shield)) { const m2 = modOf(ab[cx.unarmored]); opts.push({ v: 10 + dex + m2, p: ["10 Unarmored Defense", `${dex >= 0 ? "+" : "−"}${Math.abs(dex)} Dex`, `${m2 >= 0 ? "+" : "−"}${Math.abs(m2)} ${cx.unarmored === "wis" ? "Wis" : "Con"}`] }); }
+    if (sx.unarmored) opts.push({ v: 13 + dex, p: ["13 Draconic Resilience", `${dex >= 0 ? "+" : "−"}${Math.abs(dex)} Dex`] });
+    const o = opts.sort((x, y) => y.v - x.v)[0];
+    base = o.v;
+    parts.push(...o.p);
+  }
+  const computed = base + fx.ac;
+  if (fx.ac) parts.push(`+${fx.ac} ${fx.acFrom}`);
+  const mode = c?.combat?.acMode || "";
+  const auto = mode === "auto" || (mode !== "typed" && !!best);
+  const typed = (Number(c?.combat?.ac) || 0) + fx.ac;
+  return { ac: auto ? computed : typed, auto, computed, typed, parts, notes, canAuto: true, armor: best ? best.g.name : "" };
+}
+
 /* One line for an inventory list or a card. */
 export function gearSummary(g) {
   if (g.kind === "shield") return `+${2 + (g.magic || 0)} AC`;
+  if (g.kind === "armor") {
+    const a = ARM[g.base];
+    if (!a) return "Armor";
+    return [`AC ${a.ac + (g.magic || 0)}${a.dex === "full" ? " + Dex" : a.dex === "max2" ? " + Dex (max 2)" : ""}`, `${a.type} armor`,
+      !g.light && a.str ? `Strength ${a.str}` : "", !g.light && a.stealth ? "disadvantage on Stealth" : ""].filter(Boolean).join(" · ");
+  }
   if (g.kind === "focus") return g.magic ? `+${g.magic} spell attacks${g.focusDc ? " and save DCs" : ""}` : "Spellcasting focus";
   const w = weaponOf(g);
   const dmg = [`${showDice(w.dice)}${g.magic ? `+${g.magic}` : ""} ${w.dtype}`, ...(g.extra || []).map((e) => `${e.dice} ${e.type}`)].join(" + ");

@@ -1,7 +1,7 @@
 /* The builder for a weapon, shield or spellcasting focus: a standard weapon from the table or a homebrew one, magic bonuses, extra
    damage, 2024 weapon mastery. The DM uses it for inventory items, players for their own sheets. It returns cleaned gear (gear.js). */
 import { esc } from "./common.js";
-import { WEAPONS, WEAPON_GROUPS, FOCI, PROPS, MASTERY, DTYPES, cleanGear, defaultName, gearSummary, gearAttack } from "./gear.js";
+import { WEAPONS, WEAPON_GROUPS, FOCI, PROPS, MASTERY, DTYPES, ARMORS, cleanGear, defaultName, gearSummary, gearAttack } from "./gear.js";
 import { ABK, ABIL_NAMES } from "./races.js";
 
 /* o: { doc, value (gear to edit, or null for new), char (the character, to show their numbers), attackOf(gear) (or an NPC's or enemy's
@@ -30,7 +30,7 @@ export function openGearBuilder(o) {
   }
 
   function draw() {
-    const kinds = [["weapon", "Weapon"], ["shield", "Shield"], ["focus", "Spellcasting focus"]];
+    const kinds = [["weapon", "Weapon"], ["armor", "Armor"], ["shield", "Shield"], ["focus", "Spellcasting focus"]];
     let body = "";
     if (g.kind === "weapon") {
       if (!g.base) { g.dice ||= "1d6"; g.dtype ||= "slashing"; }   // (a new homebrew weapon starts from what its boxes show)
@@ -56,6 +56,11 @@ export function openGearBuilder(o) {
           ${num("Extra to hit", "atkMisc", g.atkMisc)}${num("Extra damage", "dmgMisc", g.dmgMisc)}</div>
           ${check("Proficient with it", "prof", g.prof)}
           <p class="hint">Automatic uses Strength for melee weapons, Dexterity for ranged ones, and the better of the two for finesse weapons.</p></details>`;
+    } else if (g.kind === "armor") {
+      body = `<div class="cgrid"><label class="cf"><span>Armor</span><select data-g="base">${["light", "medium", "heavy"].map((t) => `<optgroup label="${t[0].toUpperCase() + t.slice(1)} armor">${ARMORS.filter((a) => a.type === t).map((a) => `<option value="${a.id}" ${a.id === g.base ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</optgroup>`).join("")}</select></label>
+        ${text("Name", "name", g.name, 'maxlength="60"')}${magicSel()}</div>
+        ${check("Equipped (wearing it: its armor class counts)", "equipped", g.equipped)}${check("Mithral or the like: no Strength needed, no disadvantage on Stealth", "light", !!g.light)}
+        <p class="hint">Your armor class works itself out from the armor you wear, your Dexterity (up to the armor's limit), its magic and a shield.</p>`;
     } else if (g.kind === "shield") {
       body = `<div class="cgrid">${text("Name", "name", g.name, 'maxlength="60"')}${magicSel()}</div>${check("Equipped (adds to armor class)", "equipped", g.equipped)}`;
     } else {
@@ -65,7 +70,7 @@ export function openGearBuilder(o) {
         <p class="hint">A magic focus adds its bonus to spell attack rolls (a wand of the war mage), and some to save DCs too (an amulet of the devout, a rod of the pact keeper).</p>`;
     }
     dlg.innerHTML = `<form method="dialog" class="gform">
-      <h2>${esc(o.title || (o.value ? "Edit" : "Add a weapon, shield or focus"))}</h2>
+      <h2>${esc(o.title || (o.value ? "Edit" : "Add a weapon, armor, shield or focus"))}</h2>
       <div class="seg" role="group" aria-label="What it is">${kinds.map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${g.kind === k}">${l}</button>`).join("")}</div>
       ${body}
       ${text("Note", "note", g.note, 'maxlength="200" placeholder="Attunement, charges, where it came from…"')}
@@ -79,7 +84,7 @@ export function openGearBuilder(o) {
   const setPrev = () => { const p = dlg.querySelector("[data-prev]"); if (p) p.innerHTML = preview(); };
   dlg.addEventListener("click", (e) => {
     const k = e.target.closest("[data-kind]");
-    if (k) { g = cleanGear({ ...g, kind: k.dataset.kind, base: k.dataset.kind === "weapon" ? "longsword" : k.dataset.kind === "focus" ? "arcane" : "" }); named = false; refreshName(); draw(); return; }
+    if (k) { g = cleanGear({ ...g, kind: k.dataset.kind, base: k.dataset.kind === "weapon" ? "longsword" : k.dataset.kind === "focus" ? "arcane" : k.dataset.kind === "armor" ? "chain-mail" : "" }); named = false; refreshName(); draw(); return; }
     if (e.target.closest("[data-xadd]")) { g.extra.push({ dice: "1d6", type: "fire" }); draw(); return; }
     const xd = e.target.closest("[data-xdel]");
     if (xd) { g.extra.splice(Number(xd.dataset.xdel), 1); draw(); setPrev(); return; }

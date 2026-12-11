@@ -239,7 +239,7 @@ function cleanChar(c) {
     },
     abilities, saves, skills,
     combat: {
-      ac: num(cb.ac, 0, 40, 10), speed: cb.speed === undefined ? "30 ft" : str(cb.speed, 30), initMisc: num(cb.initMisc, -10, 20, 0),
+      ac: num(cb.ac, 0, 40, 10), acMode: ["auto", "typed"].includes(cb.acMode) ? cb.acMode : "", speed: cb.speed === undefined ? "30 ft" : str(cb.speed, 30), initMisc: num(cb.initMisc, -10, 20, 0),
       hitDice: str(cb.hitDice, 30), deathS: num(cb.deathS, 0, 3, 0), deathF: num(cb.deathF, 0, 3, 0),
       inspiration: !!cb.inspiration, tempHp: num(cb.tempHp, 0, 999, 0),
       hp: cb.hp == null || cb.hp === "" ? null : num(cb.hp, 0, 9999, 0), maxHp: cb.maxHp == null || cb.maxHp === "" ? null : num(cb.maxHp, 1, 9999, 1),

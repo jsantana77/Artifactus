@@ -2,7 +2,7 @@ import { whoText } from "./multiclass.js";
 import { classEffects } from "./classfeatures.js";
 import { featTotals, effSaves, featById } from "./feats.js";
 import { initiativeOf, passiveOf } from "./subeffects.js";
-import { gearAttack, gearEffects } from "./gear.js";
+import { gearAttack, gearEffects, acOf } from "./gear.js";
 import { subclassEffects } from "./subeffects.js";
 import { subclassFeatures } from "./subfeatures.js";
 /* The subclass features a character has reached, for the DM's card. */
@@ -26,7 +26,7 @@ const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 export function pcStats(sheet) {
   if (!sheet) return null;
   const c = charOf(JSON.parse(JSON.stringify(sheet)));   // a copy: charOf fills in anything missing
-  const gearAtks = (c.gear || []).filter((g) => g.kind === "weapon").map((g) => gearAttack(c, g)), fx = gearEffects(c);   // (before the copy's scores change below)
+  const gearAtks = (c.gear || []).filter((g) => g.kind === "weapon").map((g) => gearAttack(c, g)), fx = gearEffects(c), acr = acOf(c);   // (before the copy's scores change below)
   const initTot = initiativeOf(c), passTot = passiveOf(c), ftS = featTotals(c), cxS = classEffects(c);
   c.saves = effSaves(c);
   c.abilities = effAbilities(c);   // (the copy gets the real scores: typed ones plus the race's, and the race's skills)
@@ -39,7 +39,7 @@ export function pcStats(sheet) {
   const cls = whoText(c);   // "Wizard (Evoker)", or "Fighter (Champion) 3 / Rogue 2"
   const who = [c.info.level ? `Level ${c.info.level}` : "", c.info.race, cls].filter((x) => String(x).trim()).join(" ");
   return {
-    c, P, who, slots, gearAtks, fx, ...subLine(c), ac: fx.ac ? (Number(c.combat.ac) || 0) + fx.ac : c.combat.ac, speed: ftS.speed + cxS.speed ? `${c.combat.speed} +${ftS.speed + cxS.speed} ft` : c.combat.speed, raging: cxS.raging ? cxS.rageDmg : 0,
+    c, P, who, slots, gearAtks, fx, ...subLine(c), ac: acr.auto ? acr.ac : fx.ac ? (Number(c.combat.ac) || 0) + fx.ac : c.combat.ac, speed: ftS.speed + cxS.speed ? `${c.combat.speed} +${ftS.speed + cxS.speed} ft` : c.combat.speed, raging: cxS.raging ? cxS.rageDmg : 0,
     init: initTot,
     passive: passTot,
     dc: c.cast ? 8 + P + mod(c.abilities[c.cast]) + fx.spellDc : null,
