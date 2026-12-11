@@ -10,8 +10,9 @@ const subLine = (c) => { const sx = subclassEffects(c), list = sx.sub ? subclass
 import { effAbilities, effSkills, raceBrief } from "./races.js";
 import { esc, TYPES } from "./common.js";
 import { cardHTML } from "./creatures.js";
-import { sg, ord, spellRow, section, bindOpenState } from "./statblock.js";
-import { bindCardRolls } from "./creaturerolls.js";
+import { sg, ord, spellRow, section, bindOpenState, attackHTML } from "./statblock.js";
+import { bindCardRolls, barHTML } from "./creaturerolls.js";
+import { withGear, plainStats, equipmentHTML } from "./npcgear.js";
 export { bindOpenState };   // (the DM page imports it from here)
 import { ABIL, SKILLS, mod, profBonus, charOf } from "./charsheet.js";
 
@@ -119,12 +120,16 @@ export function partyGlanceHTML(rows) {
 }
 
 /* A combatant with no stat block of its own: what we know from the token, and a way to link one from the library. */
-export function basicCardHTML(e, library) {
+export function basicCardHTML(e, library, items = null) {
   const kind = e.type === "npc" ? "NPC" : e.type === "enemy" ? "Enemy" : e.type === "object" ? "Object" : "Combatant";
   const opts = [...library].sort((a, b) => (a.type === e.type ? 0 : 1) - (b.type === e.type ? 0 : 1) || (a.name || "~").localeCompare(b.name || "~"))
     .map((c) => `<option value="${c.id}">${esc(c.name || "Unnamed")} (${c.type === "npc" ? "NPC" : "enemy"}${c.cr ? `, CR ${esc(c.cr)}` : ""})</option>`).join("");
-  return `<article class="statcard ${e.type === "npc" ? "npc" : "enemy"}">
-    <p class="sc-sub">${kind}. ${e.cid ? "Its stat block was removed from the library." : "No stat block is linked to this token."}</p>
+  // no stat block, but weapons it has equipped: those can still be rolled and used (with scores of 10 and proficiency +2)
+  const geared = e.type === "npc" || e.type === "enemy" ? withGear(plainStats(e), items) : null;
+  const atks = (geared?.attacks || []).map((a) => attackHTML(a, { tid: e.id })).join("");
+  const gearBits = (items || []).length && geared ? `${barHTML(`card:${e.id}`)}${atks ? `<h3 class="sc-h">Weapons</h3>${atks}<p class="hint">With no stat block, these use scores of 10 and proficiency +2.</p>` : ""}<h3 class="sc-h">Equipment</h3>${equipmentHTML(items)}` : "";
+  return `<article class="statcard ${e.type === "npc" ? "npc" : "enemy"}" data-ck="card:${esc(e.id)}" data-who="${esc(e.name)}" data-tid="${esc(e.id)}">
+    <p class="sc-sub">${kind}. ${e.cid ? "Its stat block was removed from the library." : "No stat block is linked to this token."}</p>${gearBits}
     ${library.length ? `<div class="cs-link"><select data-linksel aria-label="Stat block to link"><option value="">Link a stat block…</option>${opts}</select><button type="button" class="btn small" data-link>Link</button></div>`
       : '<p class="hint" style="margin:.3rem 0 0">Make one in NPCs &amp; Enemies, then link it here.</p>'}
   </article>`;
@@ -167,17 +172,20 @@ export function mountCombatPanel(el, h) {
     if (hp) { h.onHp(card.dataset.id, Number(hp.dataset.hp)); return; }
     if (e.target.closest("[data-hpdlg]")) { h.onHpDialog(card.dataset.id); return; }
     if (e.target.closest("[data-link]")) { const v = card.querySelector("[data-linksel]").value; if (v) h.onLink(card.dataset.id, v); }
+    if (e.target.closest("[data-items]")) { h.onItems?.(card.dataset.id); }
   });
 
   function cardFor({ it, e }, d, turnId, single = false) {
-    const c = e.cid ? d.creatures.get(e.cid) : null;
-    const inner = e.type === "pc" ? pcCardHTML(e, d.sheets.get(e.id), { spells: true, lib: d.spellLib, open: openMap, key: e.id, openByDefault: single ? ["spells"] : [] }) : c ? cardHTML(c, { title: false, lib: d.spellLib, open: openMap, key: e.id, who: e.name, tid: e.id, openByDefault: single ? ["spells"] : [] }) : basicCardHTML(e, d.library);
+    const items = d.inv?.[e.id] || null;
+    const c0 = e.cid ? d.creatures.get(e.cid) : null, c = c0 ? withGear(c0, items) : null;   // (what this token has equipped, and carries)
+    const inner = e.type === "pc" ? pcCardHTML(e, d.sheets.get(e.id), { spells: true, lib: d.spellLib, open: openMap, key: e.id, openByDefault: single ? ["spells"] : [] }) : c ? cardHTML(c, { title: false, lib: d.spellLib, open: openMap, key: e.id, who: e.name, tid: e.id, openByDefault: single ? ["spells"] : [] }) : basicCardHTML(e, d.library, items);
     return `<section class="cs-card ${turnId === e.id ? "turn" : ""} ${e.down ? "down" : ""}" data-id="${e.id}">
       <div class="cs-top">
         <span class="dot" style="--c:${TYPES[e.type]?.color || "#999"}"></span>
         <b class="cs-name">${esc(e.name)}${e.hidden ? " <small>(hidden)</small>" : ""}</b>
         <span class="cs-kind">${e.type === "pc" ? "Player" : e.type === "npc" ? "NPC" : e.type === "enemy" ? "Enemy" : "Object"}</span>
         ${it.init != null ? `<span class="cs-init">Init ${esc(it.init)}</span>` : ""}
+        ${(e.type === "npc" || e.type === "enemy") && h.onItems ? `<button type="button" class="btn small ghost cs-items" data-items title="What it carries">Items${(items || []).length ? ` (${items.length})` : ""}</button>` : ""}
       </div>
       ${hpBlock(e)}
       ${inner}

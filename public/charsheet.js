@@ -6,6 +6,7 @@ import { initiativeOf, passiveOf } from "./subeffects.js";
 import { subclassEffects, subclassEffectText } from "./subeffects.js";
 import { subclassFeatures } from "./subfeatures.js";
 import { gearAttack, gearEffects, gearSummary, MASTERY, weaponOf } from "./gear.js";
+import { itemMetaHTML, addOwnItem, removeOwnItem, ITEMS_MAX } from "./npcgear.js";
 import { ridersFor, smiteDice } from "./riders.js";
 import { openGearBuilder } from "./gearui.js";
 import { RACES, RACE_GROUPS, ABK, ABIL_NAMES, SKILL_NAMES, raceView, effAbilities, effSkills, raceSkills, grantedSkills, asiText, applyRace, setPick } from "./races.js";
@@ -31,6 +32,7 @@ export const blankChar = () => ({
   info: { class: "", subclass: "", race: "", background: "", alignment: "", player: "", xp: "", level: 1 },
   race: { id: "", picks: {}, custom: {} },
   gear: [],
+  items: [],   // the character's own equipment, before a campaign (in a campaign, the DM's inventory holds it)
   feats: [],
   cls: { used: {}, raging: false },
   abilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
@@ -115,7 +117,9 @@ const STATUS = { saved: "Saved", saving: "Saving…", error: "Offline, retrying�
 
 /* hp: optional { get() -> {hp, maxHp, pending}, set(hp, maxHp) -> Promise<string> }. Players use it to
    send HP changes to the DM. The DM edits HP from the initiative list, so passes nothing. */
-export function mountChar(root, store, { hp = null, onRoll = null, onUse = null, rules = null } = {}) {
+/* equipment (the character's own page only): { status() -> { campaign: name it's playing in, pending: name it asked to join },
+   openLibrary() } — the Equipment section, with the item library while the character isn't in a campaign. */
+export function mountChar(root, store, { hp = null, onRoll = null, onUse = null, rules = null, equipment = null } = {}) {
   const rulesNow = () => (typeof rules === "function" ? rules() : rules) || null;   // the campaign's rules (multiclassing...), if this is in a campaign
   /* Where a piece of homebrew stands with the DM (nothing is shown when approvals are off and it was never sent). */
   const hbLine = (x, needs = true) => {
@@ -129,7 +133,8 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
     return '<p class="hbst wait">Homebrew: waiting for your DM to approve it. Until then it does nothing.</p>';
   };
   const open = new Set(["basics", "combat", "abilities"]);
-  let hpMsg = "";
+  const openItems = new Set();   // equipment whose description is showing
+  let hpMsg = "", eqMsg = "";
   let lastRoll = null, how = "normal", lastAtk = null;   // the roll bar: last result, advantage setting, last attack roll
 
   /* Class and subclass: choose from the lists, or "Other" and type your own. Whatever was already typed in the Class box is kept:
@@ -360,8 +365,9 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
       ${c.attacks.length < 12 ? '<button class="btn small" type="button" data-act="addatk">Add attack</button>' : ""}`;
     /* weapons, shields and foci: their numbers are worked out from the character, so they stay right as scores and level change */
     const fxNow = gearEffects(c);
+    const ownIds = new Set((c.items || []).map((it) => it.id));
     const gearRows = (c.gear || []).map((g) => {
-      const head = `<div class="gname"><b>${esc(g.name)}</b>${g.from ? '<small class="gfrom">from your DM</small>' : ""}<small>${esc(gearSummary(g))}</small>${g.note ? `<small>${esc(g.note)}</small>` : ""}</div>`;
+      const head = `<div class="gname"><b>${esc(g.name)}</b>${g.from ? `<small class="gfrom">${ownIds.has(g.from) ? "from your equipment" : "from your DM"}</small>` : ""}<small>${esc(gearSummary(g))}</small>${g.note ? `<small>${esc(g.note)}</small>` : ""}</div>`;
       if (g.kind !== "weapon") return `<div class="gearrow" data-gid="${g.id}">${head}${hbLine(g, gearNeedsOk(g))}<div class="gnums"><label class="check"><input type="checkbox" data-gequip ${g.equipped !== false ? "checked" : ""}> Equipped</label></div>
         <div class="atkbtns">${g.from ? "" : '<button class="btn small ghost" type="button" data-act="gedit">Edit</button>'}</div></div>`;
       const a = gearAttack(c, g);
@@ -398,6 +404,27 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
       ${area("Backstory", "text.backstory", c.text.backstory, 6, 4000)}`;
     const coins = `<div class="cgrid coins">${["cp", "sp", "ep", "gp", "pp"].map((k) =>
       number(k.toUpperCase(), "coins." + k, c.coins[k], 0, 9999999)).join("")}</div>`;
+    /* the character's own equipment (only on their own page): from the item library, or typed in, until they join a campaign */
+    const equip = (() => {
+      if (!equipment) return "";
+      const st = equipment.status?.() || {}, locked = !!st.campaign, items = c.items || [];
+      const rows = items.map((it) => {
+        const meta = itemMetaHTML(it), shown = openItems.has(it.id);
+        return `<li class="eqrow" data-iid="${esc(it.id)}">
+          <div class="eqmain"><button type="button" class="eqname" data-act="eqopen" aria-expanded="${shown}" ${it.note ? "" : "disabled"}>${esc(it.name)}</button>${meta ? `<span class="imeta">${meta}</span>` : ""}
+            ${shown && it.note ? `<div class="eqnote">${esc(it.note)}</div>` : ""}</div>
+          ${locked ? `<span class="eqqty">×${it.qty}</span>` : `<div class="qty"><button type="button" data-act="eqq" data-d="-1" aria-label="One fewer ${esc(it.name)}">−</button><span>${it.qty}</span><button type="button" data-act="eqq" data-d="1" aria-label="One more ${esc(it.name)}">+</button></div>
+          <button class="x" type="button" data-act="eqdel" aria-label="Remove ${esc(it.name)}">×</button>`}</li>`;
+      }).join("");
+      const say = locked
+        ? `<p class="hint eqcamp">You're playing this character in <b>${esc(st.campaign)}</b>, so your DM keeps your inventory there: you'll find your things on the table's page.${items.length ? " These are on their way into it." : ""}</p>`
+        : `<p class="hint">What your character carries. Weapons, shields and foci also show under Weapons and attacks.${st.pending ? ` You've asked to join <b>${esc(st.pending)}</b>: when the DM lets you in, all of this moves into your inventory there.` : " When you join a campaign, all of this moves into your inventory there."}</p>`;
+      return section("equip", `Equipment${items.length ? ` (${items.length})` : ""}`, `${say}
+        ${rows || !locked ? `<ul class="eqlist">${rows || '<li class="empty">Nothing yet.</li>'}</ul>` : ""}
+        ${locked ? "" : `<div class="eqadd">${items.length < ITEMS_MAX ? `<button type="button" class="btn small primary" data-act="eqlib">Item library…</button>
+          <input type="text" data-f="eqname" maxlength="60" placeholder="Or type an item" aria-label="Name of an item to add"><button type="button" class="btn small" data-act="eqown">Add</button>` : `<p class="hint">That's the most items a character can carry here (${ITEMS_MAX}).</p>`}</div>
+          <p class="msg" data-eqmsg role="status">${esc(eqMsg)}</p>`}`);
+    })();
 
     root.innerHTML = `
       <div class="bookhead"><h3>Character sheet</h3><span class="sync" data-status>${STATUS[store.status]}</span></div>
@@ -414,6 +441,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
       ${section("casting", "Spellcasting", casting)}
       ${section("feats", "Features and proficiencies", feats)}
       ${section("story", "Personality and backstory", story)}
+      ${equip}
       ${section("coins", "Coins", coins)}`;
     updateDerived();
   }
@@ -832,6 +860,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
     if (act === "rollatk" || act === "rolldmg") { (act === "rollatk" ? rollAttack : rollDamage)(b.closest("[data-id]").dataset.id); return; }
     if (act === "useatk") { const a = charOf(store.view).attacks.find((x) => x.id === b.closest("[data-id]").dataset.id); if (a) onUse(a); return; }
     if (act === "deathroll") { rollDeathSave(); return; }
+    if (act.startsWith("eq")) { equipAct(act, b); return; }
     if (act === "skill") {
       const k = b.dataset.k;
       store.mutate((d) => {
@@ -850,6 +879,35 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
     } else if (hp && (act === "dmg" || act === "heal" || act === "sethp")) {
       hpAction(act);
     }
+  });
+
+  /* the Equipment section's buttons */
+  function equipAct(act, b) {
+    const id = b.closest("[data-iid]")?.dataset.iid;
+    if (act === "eqlib") { equipment?.openLibrary?.(); return; }
+    if (act === "eqopen") { if (openItems.has(id)) openItems.delete(id); else openItems.add(id); render(true); return; }
+    if (act === "eqown") {
+      const inp = root.querySelector('[data-f="eqname"]'), name = String(inp?.value || "").trim().slice(0, 60);
+      if (!name) { inp?.focus(); return; }
+      const it = { id: uid(), name, qty: 1 };
+      eqMsg = `${name} added.`;
+      store.mutate((d) => { addOwnItem(charOf(d), it); });
+      open.add("equip");
+      render(true);
+      root.querySelector('[data-f="eqname"]')?.focus();
+      return;
+    }
+    if (!id) return;
+    eqMsg = "";
+    if (act === "eqq") {
+      const dlt = Number(b.dataset.d) || 0;
+      store.mutate((d) => { const it = (charOf(d).items || []).find((x) => x.id === id); if (it) it.qty = Math.max(1, Math.min(9999, (Number(it.qty) || 1) + dlt)); }, { delay: 300 });   // (no key: each tap counts)
+    } else if (act === "eqdel") {
+      store.mutate((d) => { removeOwnItem(charOf(d), id); });
+    }
+  }
+  root.addEventListener("keydown", (e) => {   // Enter in "Or type an item" adds it
+    if (e.key === "Enter" && e.target.matches?.('[data-f="eqname"]')) { e.preventDefault(); equipAct("eqown", e.target); }
   });
 
   async function hpAction(act) {
@@ -890,5 +948,5 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
   }
 
   render(true);
-  return { refresh };
+  return { refresh, redraw: () => render() };
 }

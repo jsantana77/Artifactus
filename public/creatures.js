@@ -3,6 +3,7 @@ import { call, esc, uid } from "./common.js";
 import { merge3, applyInPlace, clone, deepEq } from "./merge.js";
 import { mod } from "./charsheet.js";
 import { d20Btn, barHTML, skillsHTML, parseSaves, rollifyText, bindCardRolls } from "./creaturerolls.js";
+import { withGear, acText, equipmentHTML } from "./npcgear.js";
 import { sg, ord, crValue, profByCr, diceAvg, ATTACK_KINDS, FEATURE_TYPES, ABIL_NAMES, normalizeStats, blankAttack, blankFeature, blankSpell, blankSpellcasting, structuredSections, statSummary, bindOpenState } from "./statblock.js";
 export { crValue };
 
@@ -43,7 +44,7 @@ export function cardHTML(c0, { title = true, lib = null, open = null, key = "", 
     ${sub ? `<p class="sc-sub">${esc(sub)}</p>` : ""}
     ${barHTML(rk)}
     <hr>
-    ${line("Armor Class", c.ac)}${line("Hit Points", c.hp ? `${c.hp}${String(c.hpNote).trim() ? ` (${c.hpNote})` : ""}` : "")}${line("Speed", c.speed)}
+    ${line("Armor Class", acText(c))}${line("Hit Points", c.hp ? `${c.hp}${String(c.hpNote).trim() ? ` (${c.hpNote})` : ""}` : "")}${line("Speed", c.speed)}
     <p class="sc-line"><b>Initiative</b> ${d20Btn(sg(dexMod), dexMod, "Initiative", "", "text")}</p>
     <hr>
     <div class="sc-abil">${ABIL.map((k) => {
@@ -53,12 +54,13 @@ export function cardHTML(c0, { title = true, lib = null, open = null, key = "", 
     <hr>
     ${line("Saving Throws", c.saves)}${String(c.skills ?? "").trim() ? `<p class="sc-line"><b>Skills</b> ${skillsHTML(c.skills)}</p>` : ""}${line("Damage Resistances and Immunities", c.resist)}${line("Senses", c.senses)}${line("Languages", c.languages)}${line("Challenge", c.cr)}
     ${sect("Traits", S.traits, c.traits)}${sect("Actions", S.actions, c.actions)}${sect("Bonus Actions", S.bonus, "")}${sect("Reactions", S.reactions, "")}${sect("Legendary Actions", S.legendary, "")}${block("Bonus actions, reactions and legendary actions", c.extra, true)}
+    ${(c.gearItems || []).length ? `<h3 class="sc-h">Equipment</h3>${equipmentHTML(c.gearItems)}` : ""}
     ${story}
     ${block(npc ? "Notes" : "Tactics and notes", c.notes)}
   </article>`;
 }
 
-export function mountCreatures(root, { room, pin, toast, addToMap, showTab, spellLib = null, rolls = {} }) {
+export function mountCreatures(root, { room, pin, toast, addToMap, showTab, spellLib = null, rolls = {}, openItems = null }) {
   const spellFind = (n) => (spellLib ? spellLib.find(n) : null);
   const cardOpen = new Map();   // which spell lists are open on the stat card
   let doc = null, selId = "", filter = "all", query = "", sort = "name";
@@ -277,7 +279,7 @@ export function mountCreatures(root, { room, pin, toast, addToMap, showTab, spel
   }
   function attacksEditor(c) {
     return `<fieldset class="crea-sec"><legend>Attacks <small>(${c.attacks.length})</small></legend>
-      <p class="hint" style="margin:0">Attacks with their numbers. They read like a stat block, and can be rolled at the table.</p>
+      <p class="hint" style="margin:0">Attacks with their numbers. They read like a stat block, and can be rolled at the table. Weapons it carries (a legendary sword, say) go in its inventory once it's on the map (its Items button): the ones it has equipped are added to its attacks there, worked out from these scores.</p>
       ${c.attacks.map(attackRow).join("")}
       <div><button class="btn small" type="button" data-add="attack">Add an attack</button></div></fieldset>`;
   }
@@ -539,13 +541,16 @@ export function mountCreatures(root, { room, pin, toast, addToMap, showTab, spel
   });
 
   /* ----- the stat block card, and putting creatures on the map ----- */
-  function openCard(c, who = "", tid = "") {
+  function openCard(c, who = "", tid = "", items = null) {
     bindCardRolls(dlg, rolls);
-    dlg.innerHTML = `<div class="cardwrap">${cardHTML(c, { lib: spellFind, open: cardOpen, key: who ? `card:${c.id}:${who}` : "card:" + c.id, who, tid, openByDefault: ["spells"] })}
+    dlg.innerHTML = `<div class="cardwrap">${cardHTML(items ? withGear(c, items) : c, { lib: spellFind, open: cardOpen, key: who ? `card:${c.id}:${who}` : "card:" + c.id, who, tid, openByDefault: ["spells"] })}
       <div class="dlg-actions"><button type="button" class="btn" data-close>Close</button>
+      ${tid && openItems ? `<button type="button" class="btn" data-items title="What this one carries: weapons and gear it uses, loot, or wares">Items${(items || []).length ? ` (${items.length})` : ""}</button>` : ""}
       <button type="button" class="btn" data-edit>Edit</button>
       <button type="button" class="btn primary" data-map>Add to map…</button></div></div>`;
     dlg.querySelector("[data-close]").onclick = () => dlg.close();
+    const ib = dlg.querySelector("[data-items]");
+    if (ib) ib.onclick = () => { dlg.close(); openItems(tid); };
     bindOpenState(dlg, cardOpen);
     dlg.querySelector("[data-edit]").onclick = () => { dlg.close(); showTab?.(); select(c.id); };
     dlg.querySelector("[data-map]").onclick = () => askMap(c);
@@ -601,11 +606,11 @@ export function mountCreatures(root, { room, pin, toast, addToMap, showTab, spel
     refresh,
     rev: () => doc?.rev ?? null,
     /* Open a creature's stat block card. Resolves to false if it's no longer in the library. */
-    async card(id, who = "", tid = "") {
+    async card(id, who = "", tid = "", items = null) {
       await ensureLoaded();
       const c = doc?.creatures.find((x) => x.id === id);
       if (!c) return false;
-      openCard(c, who, tid);
+      openCard(c, who, tid, items);   // (a token's card: what it carries counts, and is listed)
       return true;
     },
     async edit(id) { await ensureLoaded(); if (doc?.creatures.some((x) => x.id === id)) { showTab?.(); select(id); return true; } return false; },

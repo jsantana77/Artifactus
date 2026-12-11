@@ -197,7 +197,7 @@ export function syncGearFromItems(c, items) {
   const given = (items || []).filter((it) => it && it.gear && it.id);
   let changed = false;
   for (const it of given) {
-    const want = cleanGear({ ...it.gear, id: `inv${idOk(it.id)}`.slice(0, 24), from: it.id, name: it.gear.name || it.name });
+    const want = cleanGear({ ...it.gear, id: `inv${idOk(it.id)}`.slice(0, 24), from: it.id, name: it.name || it.gear.name });   // (the item's name: "Dawnbreaker", not "Longsword +3")
     const have = c.gear.find((g) => g.from === it.id);
     if (!have) { c.gear.push(want); changed = true; continue; }
     const keep = { equipped: have.equipped, prof: have.prof, abil: have.abil, power: have.power };

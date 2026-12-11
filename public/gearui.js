@@ -4,7 +4,8 @@ import { esc } from "./common.js";
 import { WEAPONS, WEAPON_GROUPS, FOCI, PROPS, MASTERY, DTYPES, cleanGear, defaultName, gearSummary, gearAttack } from "./gear.js";
 import { ABK, ABIL_NAMES } from "./races.js";
 
-/* o: { doc, value (gear to edit, or null for new), char (the character, to show their numbers), title, onSave(gear), onDelete() } */
+/* o: { doc, value (gear to edit, or null for new), char (the character, to show their numbers), attackOf(gear) (or an NPC's or enemy's
+   numbers instead: { bonusText, shown, vers, who, plain }), title, onSave(gear), onDelete() } */
 export function openGearBuilder(o) {
   const doc = o.doc || document;
   let g = cleanGear(o.value || { kind: "weapon", base: "longsword" });
@@ -22,6 +23,7 @@ export function openGearBuilder(o) {
     if (g.kind !== "weapon") return esc(gearSummary(g));
     const lines = [esc(gearSummary(g))];
     if (o.char) { const a = gearAttack(o.char, g); lines.push(`<b>${esc(a.bonusText)} to hit · ${esc(a.shown)}</b>${a.vers ? ` <small>(${esc(a.vers)})</small>` : ""}`); }
+    else if (o.attackOf) { const a = o.attackOf(g); lines.push(`<b>${esc(a.who ? `${a.who}: ` : "")}${esc(a.bonusText)} to hit · ${esc(a.shown)}</b>${a.vers ? ` <small>(${esc(a.vers)})</small>` : ""}${a.plain ? "<br><small>No stat block is linked, so this uses scores of 10 and proficiency +2.</small>" : ""}`); }
     const m = (g.base ? WEAPONS.find((w) => w.id === g.base)?.mastery : g.mastery);
     if (m) lines.push(`<small><b>${MASTERY[m][0]}:</b> ${esc(MASTERY[m][1])} (needs the Weapon Mastery feature)</small>`);
     return lines.join("<br>");

@@ -1,3 +1,6 @@
+import { setupDmLayout } from "./dmlayout.js";
+import { openItemLibrary } from "./itemlib.js";
+import { withGear, plainStats, hasGearAttacks, isEquipped, creatureWeaponAttack, RARITIES, COINS, COIN_CP, DESC_MAX, priceOf, priceText, payCoins, coinsText, coinsCp, itemMetaHTML } from "./npcgear.js";
 import { homebrewItems, hbState, decide } from "./homebrew.js";
 import { classList, setClasses, canAddClass, prereqText, mcSlots, hitDiceText } from "./multiclass.js";
 import { CLASS_LIST } from "./subclasses.js";
@@ -221,6 +224,7 @@ async function flush() {
     state.ver = r.ver;
     if (r.rev > (state.rev || 0)) state.rev = r.rev;
     if (!dirty) setSync("Saved");
+    if (importing) { importing = false; queueMicrotask(syncAllGear); }   // (a character's own items are saved in their column: take them off the sheet)
   } catch (err) {
     if (err.status === 409 && err.data?.state) {
       if (absorb(err.data.state)) renderRemote();   // the other screen got there first: merge, then send again
@@ -633,6 +637,7 @@ function startCombatPanel(statsEl, ctl) {
     onHp(id, delta) { applyHp(id, delta); },
     onHpDialog(id) { hpDialog(id); },
     onLink(id, cid) { const e = ent(id); if (e) { e.cid = cid; changed(); } },
+    onItems(id) { openInvFor(id); },
     rolls: rollHooks,
   });
   loadPcSheets();
@@ -695,7 +700,8 @@ async function renderCombat() {
   if (mine !== combatSeq || !combatCtl || !combatPanel) return;
   const turn = state.init.on ? state.init.turnId : null;
   if (turn !== combatLastTurn) { pinnedId = ""; combatLastTurn = turn; }   // the turn moved on: go back to following it
-  combatPanel.render({ ents: state.ents, init: state.init, creatures: new Map(creatureLib.map((c) => [c.id, c])), library: creatureLib, sheets: pcSheets, spellLib: (n) => library.find(n), mode: combatMode, pinnedId });
+  creaturesCache = creatureLib;
+  combatPanel.render({ ents: state.ents, init: state.init, inv: state.inv, creatures: new Map(creatureLib.map((c) => [c.id, c])), library: creatureLib, sheets: pcSheets, spellLib: (n) => library.find(n), mode: combatMode, pinnedId });
   markPinned();
 }
 
@@ -735,12 +741,12 @@ let campaign = null;
 let creatures = null;
 function ensureCreatures() {
   if (creatures) return creatures;
-  creatures = mountCreatures($("#creaRoot"), { room, pin, toast, addToMap: addPlannedTokens, showTab: () => setTab("crea"), spellLib: library, rolls: rollHooks });
+  creatures = mountCreatures($("#creaRoot"), { room, pin, toast, addToMap: addPlannedTokens, showTab: () => setTab("crea"), spellLib: library, rolls: rollHooks, openItems: (tid) => openInvFor(tid) });
   creatures.load();
   return creatures;
 }
 async function showStats(cid, who = "", tid = "") {
-  const ok = await ensureCreatures().card(cid, who, tid);
+  const ok = await ensureCreatures().card(cid, who, tid, tid ? state.inv?.[tid] || null : null);
   if (!ok) toast("That creature isn't in the NPCs & Enemies library any more.");
 }
 function ensureCampaign() {
@@ -838,7 +844,7 @@ function editToken(id) {
   openDlg(`
     <form>
       <h2>Edit token</h2>
-      ${e.cid ? '<p style="margin:0 0 .6rem"><button type="button" class="btn small" data-stats>View its stat block</button></p>' : ""}
+      ${e.cid || e.type === "npc" || e.type === "enemy" ? `<p style="margin:0 0 .6rem;display:flex;gap:.4rem;flex-wrap:wrap">${e.cid ? '<button type="button" class="btn small" data-stats>View its stat block</button>' : ""}${e.type === "npc" || e.type === "enemy" ? `<button type="button" class="btn small" data-items title="What it carries: weapons and gear it uses, loot, or a merchant's wares">Items${(state.inv[e.id] || []).length ? ` (${state.inv[e.id].length})` : ""}…</button>` : ""}</p>` : ""}
       ${e.type === "pc" ? '<p style="margin:0 0 .6rem"><button type="button" class="btn small" data-pcsheet>View their stats, abilities and spells</button></p>' : ""}
       <div class="field"><label for="f_name">Name</label><input id="f_name" name="name" type="text" value="${esc(e.name)}" maxlength="40" required></div>
       <div class="field"><label for="f_type">Type</label><select id="f_type" name="type">
@@ -926,7 +932,8 @@ function editToken(id) {
       if (d.pdc === "" || d.pdc === undefined) { delete e.pdc; delete e.prange; delete e.pauto; delete e.noticed; }
       else { e.pdc = clamp(Number(d.pdc) || 1, 1, 40); e.prange = d.prange === "" || d.prange === undefined ? 6 : clamp(Number(d.prange) || 0, 0, 100); e.pauto = d.pauto === "on"; }
       if (e.type === "pc" && !state.inv[e.id]) state.inv[e.id] = [];
-      if (wasPc && e.type !== "pc") returnItemsToStash(e.id);
+      if (e.type === "pc" && state.shops) state.shops = state.shops.filter((x) => x !== e.id);
+      if (wasPc && e.type !== "pc") returnItemsToStash(e.id, "stash");
       const file = d.image instanceof File && d.image.size > 0 ? d.image : null;
       if (d.rmimg === "on" && !file) removeTokenImage(e);
       dlg.close();
@@ -934,7 +941,8 @@ function editToken(id) {
       if (file) uploadTokenImage(e, file);
     },
     (root) => {
-      root.querySelector("[data-stats]")?.addEventListener("click", () => { dlg.close(); showStats(e.cid, e.name); });
+      root.querySelector("[data-stats]")?.addEventListener("click", () => { dlg.close(); showStats(e.cid, e.name, e.id); });
+      root.querySelector("[data-items]")?.addEventListener("click", () => { dlg.close(); openInvFor(e.id); });
       root.querySelector("[data-pcsheet]")?.addEventListener("click", () => { dlg.close(); showPcCard(e.id); });
       // Show the size box for people, or the picture / size / turn boxes for objects.
       const sync = () => {
@@ -1003,10 +1011,12 @@ function removeTokenImage(e) {
   call(`img/${room}/${e.id}`, { method: "DELETE", pin }).catch(() => {});
 }
 
-function returnItemsToStash(id) {
-  const items = state.inv[id] || [];
-  state.inv.stash = (state.inv.stash || []).concat(items);
+function returnItemsToStash(id, dest = "") {
+  const items = state.inv[id] || [], e = ent(id), to = dest || (e && e.type !== "pc" ? "dm" : "stash");   // a player's things go to the party; an NPC's or enemy's to you
+  if (items.length) state.inv[to] = (state.inv[to] || []).concat(items.map(({ use, ...it }) => it));
+  if (items.length && to === "dm") toast(`${e.name}'s items went to DM only.`);
   delete state.inv[id];
+  if (state.shops) state.shops = state.shops.filter((x) => x !== id);
 }
 
 function deleteToken(id) {
@@ -1200,29 +1210,65 @@ $("#tokList").addEventListener("click", (ev) => {
 function renderSide() { renderInit(); renderTokens(); renderCombat(); }
 
 /* ---------- inventory ---------- */
+/* The columns: the party stash, each player, the DM's own, then each NPC or enemy the DM has given an inventory. On an NPC or
+   enemy, an equipped weapon is one of its attacks, an equipped shield adds to its AC and a magic focus to its spells; an NPC's
+   inventory can be opened as a shop, where players see everything it hasn't equipped. */
+const isNpcOwner = (id) => { const e = ent(id); return !!e && (e.type === "npc" || e.type === "enemy"); };
+const shopOpen = (id) => (state.shops || []).includes(id);
+const npcOwners = () => state.ents.filter((e) => (e.type === "npc" || e.type === "enemy") && Array.isArray(state.inv[e.id]));
 const owners = () => [
   { id: "stash", name: "Party stash", kind: "stash", sub: "Shared with all players" },
   ...state.ents.filter((e) => e.type === "pc").map((e) => ({ id: e.id, name: e.name, kind: "pc", sub: "Visible to players" })),
   { id: "dm", name: "DM only", kind: "dm", sub: "Hidden from players" },
+  ...npcOwners().map((e) => ({ id: e.id, name: e.name, kind: e.type, npc: true,
+    sub: shopOpen(e.id) ? "Shop open: players see everything it hasn't equipped" : `${e.type === "npc" ? "NPC" : "Enemy"}${e.hidden ? " (hidden)" : ""} · players don't see this` })),
 ];
+const shortNote = (t) => { const s = String(t || "").replace(/\s+/g, " ").trim(); return s.length > 90 ? s.slice(0, 88) + "…" : s; };
+
+function itemCard(it, o) {
+  const eq = isEquipped(it);
+  return `
+        <article class="item" data-id="${it.id}" data-owner="${o.id}">
+          <span class="grip" aria-hidden="true">⋮⋮</span>
+          <div class="imain"><b>${esc(it.name)}</b>${(() => { const m = itemMetaHTML(it); return m ? `<span class="imeta">${m}</span>` : ""; })()}${it.note ? `<small>${esc(shortNote(it.note))}</small>` : ""}
+            ${o.npc ? `<span><button type="button" class="ieq" data-eq aria-pressed="${eq}" title="${eq ? "It's using this. Tap to put it away." : "Tap to have it use this (wield or wear it)."}">${eq ? "Equipped" : o.kind === "npc" && shopOpen(o.id) ? "For sale" : "Not equipped"}</button></span>` : ""}</div>
+          <div class="qty"><button data-q="-1" aria-label="Decrease quantity">−</button><span>${it.qty}</span><button data-q="1" aria-label="Increase quantity">+</button></div>
+        </article>`;
+}
 
 function renderInv() {
   for (const o of owners()) state.inv[o.id] ||= [];
   queueMicrotask(syncAllGear);
-  $("#board").innerHTML = owners().map((o) => {
+  const cols = owners().map((o) => {
     const items = state.inv[o.id];
-    return `<section class="col ${o.kind}" data-owner="${o.id}">
+    const open = o.npc && shopOpen(o.id);
+    return `<section class="col ${o.kind}${o.npc ? " npcinv" : ""}${open ? " shop" : ""}" data-owner="${o.id}">
       <header><h3>${esc(o.name)}</h3><span class="sub" style="margin:0">${items.length} item${items.length === 1 ? "" : "s"}</span></header>
-      <div class="sub">${o.sub}</div>
-      <div class="items">${items.map((it) => `
-        <article class="item" data-id="${it.id}" data-owner="${o.id}">
-          <span class="grip" aria-hidden="true">⋮⋮</span>
-          <div class="imain"><b>${esc(it.name)}</b>${it.gear ? `<small class="igear">${esc(gearSummary(it.gear))}</small>` : ""}${it.note ? `<small>${esc(it.note)}</small>` : ""}</div>
-          <div class="qty"><button data-q="-1" aria-label="Decrease quantity">−</button><span>${it.qty}</span><button data-q="1" aria-label="Increase quantity">+</button></div>
-        </article>`).join("")}</div>
-      <button class="btn small" data-add="${o.id}" type="button">Add item</button>
+      <div class="sub">${esc(o.sub)}</div>
+      ${o.npc ? `<div class="colbtns">${o.kind === "npc" ? `<button class="btn small ${open ? "primary" : ""}" data-shop="${o.id}" aria-pressed="${open}" type="button">${open ? "Close the shop" : "Open as a shop"}</button>` : ""}
+        ${items.length ? "" : `<button class="btn small ghost" data-dropinv="${o.id}" type="button" title="Take this column away (it has nothing in it)">Remove</button>`}</div>` : ""}
+      <div class="items">${items.map((it) => itemCard(it, o)).join("")}</div>
+      <div class="coladd"><button class="btn small" data-add="${o.id}" type="button">Add item</button><button class="btn small ghost" data-lib="${o.id}" type="button" title="Add from the item library">Library…</button></div>
     </section>`;
   }).join("");
+  const choices = state.ents.filter((e) => (e.type === "npc" || e.type === "enemy") && !Array.isArray(state.inv[e.id]));
+  const picker = `<section class="col addinv">
+      <header><h3>NPCs and enemies</h3></header>
+      <div class="sub">Give one an inventory. What it has equipped counts on its stat block (weapons become its attacks, a shield adds to its AC); everything it carries is loot you can drag to the players. An NPC's can be opened as a shop.</div>
+      ${choices.length ? `<select data-addinv aria-label="Give an NPC or enemy an inventory"><option value="">Choose one…</option>${choices.map((e) => `<option value="${e.id}">${esc(e.name)} (${e.type === "npc" ? "NPC" : "enemy"}${e.hidden ? ", hidden" : ""})</option>`).join("")}</select>`
+        : `<p class="hint">${npcOwners().length ? "Every NPC and enemy on the map has one." : "Put NPCs or enemies on the map first."}</p>`}
+    </section>`;
+  $("#board").innerHTML = cols + picker;
+}
+
+/* Open the Inventory tab at this NPC's or enemy's column (giving it one if it has none). */
+function openInvFor(id) {
+  if (!isNpcOwner(id)) return;
+  if (!Array.isArray(state.inv[id])) { state.inv[id] = []; changed(); }
+  setTab("inv");
+  const col = $(`#board .col[data-owner="${id}"]`);
+  col?.scrollIntoView?.({ block: "nearest", inline: "nearest", behavior: "smooth" });
+  col?.classList.add("flash"); setTimeout(() => col?.classList.remove("flash"), 1600);
 }
 
 const board = $("#board");
@@ -1232,6 +1278,26 @@ board.addEventListener("click", (e) => {
   if (justDragged) return;
   const add = e.target.closest("[data-add]");
   if (add) return itemDialog(add.dataset.add, null);
+  const lib = e.target.closest("[data-lib]");
+  if (lib) return openItems(lib.dataset.lib);
+  const sh = e.target.closest("[data-shop]");
+  if (sh) {
+    const id = sh.dataset.shop, open = !shopOpen(id);
+    state.shops = (state.shops || []).filter((x) => x !== id && ent(x));
+    if (open) state.shops.push(id);
+    changed();
+    toast(open ? `${ent(id)?.name}'s shop is open: players see what it hasn't equipped, with prices.` : `${ent(id)?.name}'s shop is closed.`);
+    return;
+  }
+  const drop = e.target.closest("[data-dropinv]");
+  if (drop) {
+    const id = drop.dataset.dropinv;
+    if ((state.inv[id] || []).length) return;
+    delete state.inv[id];
+    state.shops = (state.shops || []).filter((x) => x !== id);
+    changed();
+    return;
+  }
   const item = e.target.closest(".item");
   if (!item) return;
   const owner = item.dataset.owner;
@@ -1239,29 +1305,83 @@ board.addEventListener("click", (e) => {
   if (!it) return;
   const q = e.target.closest("[data-q]");
   if (q) { it.qty = Math.max(1, it.qty + Number(q.dataset.q)); changed(); return; }
+  if (e.target.closest("[data-eq]")) { it.use = !isEquipped(it); changed(); return; }
   itemDialog(owner, it);
 });
+board.addEventListener("change", (e) => {
+  const sel = e.target.closest("[data-addinv]");
+  if (!sel || !sel.value) return;
+  openInvFor(sel.value);
+});
 
-/* Items with stats that a player holds appear on their sheet: keep every loaded sheet in step with the inventory. */
+/* The item library: copies go into whichever column is chosen (an enemy uses what it's given; an NPC keeps it, for its shop). */
+const ownerLabel = (o) => (o.kind === "pc" ? `${o.name} (player)` : o.npc ? `${o.name} (${o.kind === "npc" ? "NPC" : "enemy"})` : o.name);
+function openItems(target = "stash") {
+  openItemLibrary({ doc: document, room, who: "dm", target,
+    targets: () => owners().map((o) => ({ id: o.id, name: ownerLabel(o), kind: o.kind })),
+    onAdd(item, { target: to, use }) {
+      const o = owners().find((x) => x.id === to);
+      if (!o) throw new Error("That inventory isn't there any more. Choose another.");
+      if (o.npc) item.use = !!use; else delete item.use;
+      (state.inv[to] ||= []).push(item);
+      changed();
+      return `${item.name}${item.qty > 1 ? ` ×${item.qty}` : ""} added to ${o.kind === "stash" ? "the party stash" : o.kind === "dm" ? "the DM's own items" : `${o.name}'s inventory`}${o.npc && item.use ? " (equipped)" : ""}.`;
+    } });
+}
+$("#itemLibBtn").addEventListener("click", () => openItems("stash"));
+
+/* Items with stats that a player holds appear on their sheet: keep every loaded sheet in step with the inventory. A character's own
+   equipment from before the campaign belongs in the inventory too: the server moves it when the DM lets them in, and this catches
+   anything that turns up on a sheet later. It's copied into their column first, and taken off the sheet once the server holds it. */
+let importing = false;
 function syncAllGear() {
   for (const [pid, o] of sheets) {
     if (!o?.store?.loaded) continue;
-    const items = state.inv?.[pid] || [], probe = JSON.parse(JSON.stringify(charOf(o.store.view)));
+    const own = charOf(o.store.view).items || [];
+    if (own.length && ent(pid)) {
+      const inv = (state.inv[pid] ||= []), have = new Set(inv.map((x) => x.id));
+      const fresh = own.filter((it) => !have.has(it.id));
+      if (fresh.length) { inv.push(...fresh.map((it) => { const c = clone(it); delete c.use; return c; })); importing = true; changed(); toast(`${ent(pid).name} brought ${fresh.length === 1 ? fresh[0].name : `${fresh.length} items`}: in their inventory now.`); }
+      const kept = new Set(((synced && synced.inv?.[pid]) || []).map((x) => x.id));
+      if (own.some((it) => kept.has(it.id))) o.store.mutate((d) => { const c = charOf(d); c.items = (c.items || []).filter((it) => !kept.has(it.id)); }, { key: "items-in", delay: 150 });
+    }
+    const items = [...(state.inv?.[pid] || []), ...own], probe = JSON.parse(JSON.stringify(charOf(o.store.view)));   // (own: not moved yet)
     if (syncGearFromItems(probe, items)) o.store.mutate((d) => syncGearFromItems(charOf(d), items), { key: "gear-sync", delay: 300 });
   }
 }
 
-function itemDialog(owner, it) {
+async function itemDialog(owner, it) {
   let pendingGear;   // undefined: unchanged; null: removed; otherwise the new stats
+  const oe = ent(owner), npc = isNpcOwner(owner);
+  if (npc && oe.cid) creaturesCache = await ensureCreatures().list().catch(() => creaturesCache);   // (its stat block, for the weapon preview)
+  const p = priceOf(it) || { n: "", coin: "gp" };
+  const buyers = state.ents.filter((e) => e.type === "pc");
+  const coinSel = (name, cur, attr = "") => `<select ${name ? `name="${name}"` : ""} ${attr} aria-label="Coin">${COINS.map((c) => `<option ${c === cur ? "selected" : ""}>${c}</option>`).join("")}</select>`;
   openDlg(`
-    <form>
-      <h2>${it ? "Edit item" : "Add item"}</h2>
+    <form class="itemform">
+      <h2>${it ? "Edit item" : "Add item"}${npc ? ` <small>· ${esc(oe.name)}</small>` : ""}</h2>
       <div class="field"><label for="i_name">Name</label><input id="i_name" name="name" type="text" value="${esc(it?.name || "")}" maxlength="60" required autofocus></div>
-      <div class="field"><label for="i_qty">Quantity</label><input id="i_qty" name="qty" type="number" min="1" value="${it?.qty || 1}"></div>
-      <div class="field"><label for="i_note">Notes</label><input id="i_note" name="note" type="text" value="${esc(it?.note || "")}" maxlength="120" placeholder="Weight, damage, attunement…"></div>
-      <div class="field gfield"><span class="lbl">Weapon, shield or focus</span><p class="hint" data-gsum>${it?.gear ? esc(gearSummary(it.gear)) : "Not a weapon, shield or focus. Give it stats and, in a player's hands, it appears on their sheet."}</p>
+      <div class="cgrid itemgrid">
+        <div class="field"><label for="i_qty">Quantity</label><input id="i_qty" name="qty" type="number" min="1" value="${it?.qty || 1}"></div>
+        <div class="field"><label for="i_rar">Rarity</label><select id="i_rar" name="rarity">${RARITIES.map(([k, l]) => `<option value="${k}" ${k === (it?.rarity || "") ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div class="field"><label for="i_price">${npc && oe.type === "npc" ? "Price (each)" : "Value (each)"}</label><div class="pricebox"><input id="i_price" name="price" type="number" min="0" step="1" value="${p.n}" placeholder="none" inputmode="numeric">${coinSel("coin", p.coin)}</div></div>
+      </div>
+      <label class="check"><input type="checkbox" name="attune" ${it?.attune ? "checked" : ""}> Requires attunement</label>
+      <div class="field"><label for="i_note">Description</label><textarea id="i_note" name="note" rows="3" maxlength="${DESC_MAX}" placeholder="What it does, its charges, its story…">${esc(it?.note || "")}</textarea></div>
+      <div class="field gfield"><span class="lbl">Weapon, shield or focus</span><p class="hint" data-gsum>${it?.gear ? esc(gearSummary(it.gear)) : npc ? "Not a weapon, shield or focus. Give it stats and, equipped, it counts on this one's stat block." : "Not a weapon, shield or focus. Give it stats and, in a player's hands, it appears on their sheet."}</p>
         <button type="button" class="btn small" data-gbuild>${it?.gear ? "Change its stats…" : "Make it a weapon, shield or focus…"}</button>
         <button type="button" class="btn small ghost" data-gclear ${it?.gear ? "" : "hidden"}>Remove the stats</button></div>
+      ${npc ? `<label class="check"><input type="checkbox" name="use" ${(it ? isEquipped(it) : oe.type === "enemy") ? "checked" : ""}> Equipped: ${esc(oe.name)} is using it</label>
+        <p class="hint eqhint">An equipped weapon is one of its attacks, a shield adds to its AC, a magic focus to its spells.${oe.type === "npc" ? " In a shop, equipped things aren't for sale." : ""}</p>` : ""}
+      ${npc && oe.type === "npc" && it && buyers.length ? `<fieldset class="sellbox"><legend>Sell it to a player</legend>
+        <div class="sellrow">
+          <label class="cf"><span>Buyer</span><select data-sbuyer>${buyers.map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join("")}</select></label>
+          <label class="cf"><span>How many</span><input type="number" data-sqty min="1" max="${it.qty}" value="1" inputmode="numeric"></label>
+          <label class="cf sprice"><span>For (total)</span><span class="pricebox"><input type="number" data-sprice min="0" step="1" value="${p.n || 0}" inputmode="numeric">${coinSel("", p.coin, "data-scoin")}</span></label>
+          <button type="button" class="btn small primary" data-sell>Sell</button>
+        </div>
+        <p class="hint">It moves to their inventory, and the coins come off their sheet (with change). A price of 0 gives it to them.</p>
+        <p class="msg bad" data-smsg role="alert"></p></fieldset>` : ""}
       <div class="dlg-actions">
         ${it ? '<button type="button" class="btn danger push" data-delete>Delete</button>' : ""}
         <button type="button" class="btn" data-close>Cancel</button>
@@ -1269,18 +1389,16 @@ function itemDialog(owner, it) {
       </div>
     </form>`,
     (d) => {
-      const name = d.name.trim();
-      if (!name) return;
-      const qty = Math.max(1, parseInt(d.qty) || 1);
-      if (it) { it.name = name; it.qty = qty; it.note = d.note.trim(); if (pendingGear !== undefined) { if (pendingGear) it.gear = pendingGear; else delete it.gear; } }
-      else (state.inv[owner] ||= []).push({ id: uid(), name, qty, note: d.note.trim(), ...(pendingGear ? { gear: pendingGear } : {}) });
+      const target = applyItemForm(owner, it, d, pendingGear);
+      if (!target) return;
       dlg.close();
       changed();
     },
     (root) => {
-      // stats for a weapon, shield or focus (kept with the item; they follow it onto a player's sheet)
+      // stats for a weapon, shield or focus (kept with the item; they follow it onto a player's sheet, or onto this creature's stat block)
       root.querySelector("[data-gbuild]").addEventListener("click", () => openGearBuilder({
         doc: document, value: pendingGear !== undefined ? pendingGear : it?.gear || null, title: "Weapon, shield or focus",
+        attackOf: npc ? (g) => creatureNumbers(owner, g) : null,
         onSave: (g) => {
           pendingGear = g;
           root.querySelector("[data-gsum]").textContent = gearSummary(g);
@@ -1293,7 +1411,104 @@ function itemDialog(owner, it) {
         dlg.close();
         changed();
       });
+      // selling from here: the total follows the quantity until it's typed over
+      const qtyIn = root.querySelector("[data-sqty]"), priceIn = root.querySelector("[data-sprice]");
+      let typed = false;
+      priceIn?.addEventListener("input", () => { typed = true; });
+      qtyIn?.addEventListener("input", () => { if (!typed) priceIn.value = (Number(root.querySelector("#i_price").value) || 0) * Math.max(1, Number(qtyIn.value) || 1); });
+      root.querySelector("#i_price")?.addEventListener("input", () => { if (priceIn && !typed) priceIn.value = (Number(root.querySelector("#i_price").value) || 0) * Math.max(1, Number(qtyIn?.value) || 1); });
+      root.querySelector("[data-sell]")?.addEventListener("click", async (e) => {
+        const form = root.querySelector("form"), btn = e.currentTarget, msg = root.querySelector("[data-smsg]");
+        if (!form.reportValidity()) return;
+        applyItemForm(owner, it, Object.fromEntries(new FormData(form)), pendingGear);   // (keep what was just typed)
+        pendingGear = undefined;
+        btn.disabled = true; msg.textContent = "";
+        try {
+          const pid = root.querySelector("[data-sbuyer]").value;
+          const r = await sellItem({ from: owner, itemId: it.id, pid, qty: qtyIn.value, total: priceIn.value, coin: root.querySelector("[data-scoin]").value });
+          dlg.close();
+          toast(r);
+        } catch (err) { msg.textContent = err.message || "That didn't work."; btn.disabled = false; }
+      });
     });
+}
+
+/* Put what the item dialog says onto the item (or a new one in `owner`'s inventory). Returns the item, or null with no name. */
+function applyItemForm(owner, it, d, pendingGear) {
+  const name = String(d.name || "").trim();
+  if (!name) return null;
+  const target = it || { id: uid() };
+  target.name = name;
+  target.qty = Math.max(1, parseInt(d.qty) || 1);
+  target.note = String(d.note || "").trim().slice(0, DESC_MAX);
+  if (RARITIES.some(([k]) => k && k === d.rarity)) target.rarity = d.rarity; else delete target.rarity;
+  if (d.attune) target.attune = true; else delete target.attune;
+  const price = Math.max(0, Math.round(Number(d.price) || 0));
+  if (price) { target.price = price; target.coin = COINS.includes(d.coin) ? d.coin : "gp"; } else { delete target.price; delete target.coin; }
+  if (isNpcOwner(owner)) target.use = !!d.use; else delete target.use;
+  if (pendingGear !== undefined) { if (pendingGear) target.gear = pendingGear; else delete target.gear; }
+  if (!it) (state.inv[owner] ||= []).push(target);
+  return target;
+}
+
+/* What a weapon does in this creature's hands, for the builder's preview: "+10 to hit · 1d8+7 slashing + 2d6 radiant". */
+function creatureNumbers(tid, g) {
+  const e = ent(tid), cr = (creaturesCache || []).find((c) => c.id === e?.cid) || plainStats(e);
+  const a = creatureWeaponAttack(cr, { id: "x", name: g.name, gear: g, use: true });
+  const shown = a.damage.map((d) => `${d.dice} ${d.type}`).join(" + ");
+  return { bonusText: `${a.bonus >= 0 ? "+" : "−"}${Math.abs(a.bonus)}`, shown, vers: a.notes, who: e?.name || "", plain: !!cr.plain };
+}
+let creaturesCache = null;   // (the library, for previews: filled in whenever it's read)
+
+/* ---------- selling: from an NPC's inventory to a player, paid out of their coins ---------- */
+function noteSale(sale) {
+  const now = Date.now();
+  state.sales = [...(state.sales || []).filter((x) => now - x.t < 15 * 60000).slice(-19), { ...sale, t: now }];
+}
+/* Take `total` of `coin` off a player's sheet (with change). check: only make sure they can pay. */
+async function chargeCoins(pid, total, coin, { check = false } = {}) {
+  for (let tries = 0; tries < 3; tries++) {
+    const sh = (await call(`sheet/${room}/${pid}`, { pin })).sheet;
+    const after = payCoins(sh.char.coins, total, coin);
+    if (!after) throw new Error(`${ent(pid)?.name || "They"} only ${coinsCp(sh.char.coins) ? `has ${coinsText(sh.char.coins)}` : "has no coins on their sheet"}. Lower the price, or use 0 to give it.`);
+    if (check) return;
+    sh.char.coins = after;
+    try {
+      await call(`sheet/${room}/${pid}`, { method: "PUT", body: { rev: sh.rev, sheet: sh }, pin });
+      sheets.get(pid)?.store?.load?.()?.catch?.(() => {});   // (the Party tab's copy)
+      return;
+    } catch (err) { if (tries === 2 || err.status !== 409) throw err; }
+  }
+}
+/* Sell `qty` of an item from an NPC's (or enemy's) inventory to a player for `total`. claimKey: a player's request, answered here.
+   Resolves to a line for a toast. */
+async function sellItem({ from, itemId, pid, qty, total, coin = "gp", claimKey = "" }) {
+  const seller = ent(from), buyer = ent(pid);
+  const find = () => (state.inv?.[from] || []).find((x) => x.id === itemId);
+  if (!seller || !buyer || buyer.type !== "pc") throw new Error("That player isn't on the table any more.");
+  if (!find()) throw new Error("That isn't in the inventory any more.");
+  qty = Math.max(1, Math.round(Number(qty) || 1));
+  if (qty > (Number(find().qty) || 1)) throw new Error(`There ${find().qty === 1 ? "is" : "are"} only ${find().qty} left.`);
+  total = Math.max(0, Math.round(Number(total) || 0));
+  coin = COINS.includes(coin) ? coin : "gp";
+  if (total) await chargeCoins(pid, total, coin, { check: true });   // (they can pay: nothing has changed yet)
+  if (claimKey) {
+    const r = await call(`buy/${room}/${claimKey}`, { method: "DELETE", pin });
+    if (r?.gone) throw new Error("That was already answered, maybe on your other screen.");
+  }
+  if (!find()) throw new Error("That isn't in the inventory any more.");
+  if (total) await chargeCoins(pid, total, coin);
+  const cur = find();   // (the table may have refreshed while the coins were saved)
+  const moved = { ...JSON.parse(JSON.stringify(cur)), id: uid(), qty };
+  delete moved.use;
+  if (qty >= (Number(cur.qty) || 1)) state.inv[from] = state.inv[from].filter((x) => x !== cur); else cur.qty -= qty;
+  const dst = (state.inv[pid] ||= []);
+  const same = !moved.gear && dst.find((x) => !x.gear && x.name === moved.name && (x.note || "") === (moved.note || "") && (x.rarity || "") === (moved.rarity || ""));
+  if (same) same.qty += qty; else dst.push(moved);
+  const what = `${moved.name}${qty > 1 ? ` ×${qty}` : ""}`;
+  noteSale({ key: claimKey, pid, ok: true, text: `${seller.name} sold you ${what}${total ? ` for ${priceText(total, coin)}` : ""}.` });
+  changed();
+  return `${seller.name} sold ${what} to ${buyer.name}${total ? ` for ${priceText(total, coin)}` : " (no charge)"}.`;
 }
 
 /* Pointer-based drag between columns: works with mouse, finger, and stylus. */
@@ -1318,6 +1533,7 @@ function moveItem(from, id, to, idx) {
   const i = src.findIndex((x) => x.id === id);
   if (i < 0) return;
   const [it] = src.splice(i, 1);
+  if (from !== to) { if (isNpcOwner(to)) it.use = ent(to).type === "enemy"; else delete it.use; }   // (an enemy picks it up; a merchant puts it on the shelf)
   const dst = (state.inv[to] ||= []);
   dst.splice(Math.min(idx, dst.length), 0, it);
   changed();
@@ -1384,7 +1600,7 @@ function renderParty() {
       const el = document.createElement("section");
       el.className = "pcard";
       el.dataset.pid = pc.id;
-      el.innerHTML = '<div class="pchead"><h2></h2><span class="lock"></span><button class="btn small" data-act="levelup" type="button" title="Raise the level of this character">Level up</button><button class="btn small" data-act="login" type="button">Player login</button></div><details class="notesbox" open><summary>Overview (read-only)</summary><div class="povr"></div></details><div class="book"></div><details class="notesbox"><summary>Character sheet (editable)</summary><div class="csheet"></div></details><details class="notesbox"><summary class="nsum">Player notes</summary><div class="nbody"></div></details>';
+      el.innerHTML = '<div class="pchead"><h2></h2><span class="lock"></span><button class="btn small" data-act="levelup" type="button" title="Raise the level of this character">Level up</button><button class="btn small" data-act="login" type="button">Player login</button></div><div class="pbody"><details class="notesbox" open><summary>Overview (read-only)</summary><div class="povr"></div></details><div class="book"></div><details class="notesbox"><summary>Character sheet (editable)</summary><div class="csheet"></div></details><details class="notesbox"><summary class="nsum">Player notes</summary><div class="nbody"></div></details></div>';   // (a column like the inventory's: the header stays, the body scrolls)
       box.appendChild(el);
       mountBook(el.querySelector(".book"), store, { canEdit: true, library });
       // hit points live on the token, so the sheet's HP box reads and writes the token directly
@@ -1442,6 +1658,8 @@ function renderGlance() {
     return { e, st: o && o.store.loaded ? pcStats(o.store.view) : null };
   });
   box.innerHTML = partyGlanceHTML(rows);
+  const reg = $("#glanceRegion");
+  if (reg) reg.hidden = !rows.length;
 }
 $("#partyGlance").addEventListener("click", (e) => {
   const b = e.target.closest("[data-pid]");
@@ -1464,7 +1682,7 @@ async function showPcCard(pid) {
       <button type="button" class="btn" data-party>Open in the Party tab</button></div>
     </form>`, () => {}, (root) => {
       bindOpenState(root, partyOpen);
-      root.querySelector("[data-party]").addEventListener("click", () => { dlg.close(); setTab("party"); $(`.pcard[data-pid="${pid}"]`)?.scrollIntoView?.({ block: "start" }); });
+      root.querySelector("[data-party]").addEventListener("click", () => { dlg.close(); setTab("party"); $(`.pcard[data-pid="${pid}"]`)?.scrollIntoView?.({ block: "nearest", inline: "start" }); });
     });
 }
 
@@ -1865,7 +2083,7 @@ let lastJoinKey = "";
 function renderJoins() {
   $("#joinList").innerHTML = pendingJoins.length ? pendingJoins.map((j) => `
     <li class="mrow" data-req="${esc(j.reqId)}">
-      <span class="mname"><b>${esc(j.charName)}</b> <small>${esc(j.summary)} · played by ${esc(j.acctName)}</small></span>
+      <span class="mname"><b>${esc(j.charName)}</b> <small>${esc(j.summary)} · played by ${esc(j.acctName)}</small>${j.brings ? `<small class="brings">Brings ${esc(j.brings)}</small>` : ""}</span>
       <button class="btn small primary" data-act="approve">Accept</button>
       <button class="btn small" data-act="deny">Decline</button>
     </li>`).join("") : '<li class="empty">Players with accounts can ask to join with one of their characters. Their request shows up here.</li>';
@@ -1885,9 +2103,10 @@ async function resolveJoin(j, ok) {
     const r = await call(`join/${room}`, { method: "POST", body: { action: "approve", reqId: j.reqId, pid }, pin });
     const c = mv.centerPoint() || { x: 0.5, y: 0.5 };
     state.ents.push({ id: pid, name: r.name, type: "pc", x: c.x, y: c.y, size: 1, hp: null, maxHp: null, hidden: false, down: false, acct: true, player: r.player });
-    state.inv[pid] = [];
+    state.inv[pid] = (Array.isArray(r.items) ? r.items : []).map((it) => { const x = { ...it }; delete x.use; return x; });   // (their own equipment, from the item library)
     changed();
-    toast(`${r.player} joined as ${r.name}. Their token is in the middle of the map.`);
+    const n = state.inv[pid].length;
+    toast(`${r.player} joined as ${r.name}. Their token is in the middle of the map.${n ? ` What they brought (${n} item${n === 1 ? "" : "s"}) is in their inventory.` : ""}`);
   } catch (err) {
     handledJoins.delete(j.reqId);
     toast(err.message);
@@ -2077,9 +2296,10 @@ async function pullSubs() {
     const subs = await call(`subs/${room}`, { pin });
     updateMoves(subs.filter((s) => s.kind === "move"));
     updateJoins(subs.filter((s) => s.kind === "join"));
+    updateBuys(subs.filter((s) => s.kind === "buy"));
     const seen = state.subT || 0;
     let maxT = seen, applied = 0;
-    for (const sub of [...subs].filter((s) => s.kind !== "move" && s.kind !== "join").sort((a, b) => a.t - b.t)) {
+    for (const sub of [...subs].filter((s) => s.kind === "init" || s.kind === "hp").sort((a, b) => a.t - b.t)) {
       if (sub.t <= seen) continue;
       maxT = Math.max(maxT, sub.t);
       const e = ent(sub.id);
@@ -2102,6 +2322,61 @@ async function pullSubs() {
     }
   } catch { /* try again on the next tick */ }
 }
+
+/* ---------- purchases: players asking to buy from an open shop ---------- */
+const buyBar = Object.assign(document.createElement("div"), { className: "oabar buybar", hidden: true });
+buyBar.setAttribute("role", "region"); buyBar.setAttribute("aria-label", "Purchase requests");
+document.body.appendChild(buyBar);
+let pendingBuys = [], buyKey = "";
+const handledBuys = new Set();
+function updateBuys(list) {
+  pendingBuys = list.filter((b) => !handledBuys.has(`${b.key}:${b.t}`) && ent(b.id)).sort((a, b) => a.t - b.t);
+  const key = JSON.stringify(pendingBuys.map((b) => [b.key, b.t, !!(state.inv?.[b.shop] || []).find((x) => x.id === b.item)]));
+  if (key !== buyKey) { buyKey = key; renderBuys(); }   // (not while you're typing a price)
+}
+function renderBuys() {
+  buyBar.hidden = !pendingBuys.length;
+  buyBar.innerHTML = buyBar.hidden ? "" : `<h3>Purchases</h3>${pendingBuys.map((b) => {
+    const it = (state.inv?.[b.shop] || []).find((x) => x.id === b.item);
+    const total = (Number(b.price) || 0) * (Number(b.qty) || 1);
+    const short = total > 0 && coinsCp(b.coins) < total * COIN_CP[b.coin];
+    return `<div class="oarow buyrow" data-key="${esc(b.key)}">
+      <span><b>${esc(b.name)}</b> wants <b>${esc(b.itemName)}</b>${b.qty > 1 ? ` ×${b.qty}` : ""} from <b>${esc(b.shopName)}</b>${total ? ` for ${esc(priceText(total, b.coin))}` : " (no price set)"}
+        <small>${esc(b.name)} has ${esc(coinsText(b.coins))}${short ? ": not enough" : ""}.</small>${it ? "" : ' <small class="mwarn">It isn\'t in the shop any more.</small>'}</span>
+      <label class="cf buyprice"><span>Price</span><span class="pricebox"><input type="number" min="0" step="1" data-bprice value="${total}" inputmode="numeric"><b>${esc(b.coin)}</b></span></label>
+      <button type="button" class="btn small primary" data-bsell ${it ? "" : "disabled"}>Sell</button>
+      <button type="button" class="btn small" data-bno>Decline</button>
+      <p class="msg bad" data-bmsg role="alert"></p>
+    </div>`;
+  }).join("")}`;
+}
+buyBar.addEventListener("click", async (e) => {
+  const row = e.target.closest(".buyrow");
+  if (!row) return;
+  const b = pendingBuys.find((x) => x.key === row.dataset.key);
+  if (!b) return;
+  const done = () => { handledBuys.add(`${b.key}:${b.t}`); pendingBuys = pendingBuys.filter((x) => x !== b); buyKey = ""; renderBuys(); };
+  if (e.target.closest("[data-bno]")) {
+    done();
+    noteSale({ key: b.key, pid: b.id, ok: false, text: `${b.shopName} won't sell you ${b.itemName} right now.` });
+    changed();
+    call(`buy/${room}/${b.key}`, { method: "DELETE", pin }).catch(() => {});
+    return;
+  }
+  const btn = e.target.closest("[data-bsell]");
+  if (!btn) return;
+  btn.disabled = true;
+  row.querySelector("[data-bmsg]").textContent = "";
+  try {
+    const r = await sellItem({ from: b.shop, itemId: b.item, pid: b.id, qty: b.qty, total: row.querySelector("[data-bprice]").value, coin: b.coin, claimKey: b.key });
+    done();
+    toast(r);
+  } catch (err) {
+    row.querySelector("[data-bmsg]").textContent = err.message || "That didn't work.";
+    btn.disabled = false;
+    if (/already answered/.test(err.message || "")) setTimeout(done, 2500);
+  }
+});
 
 /* ---------- roll feed ---------- */
 let feedKey = "";
@@ -2177,12 +2452,19 @@ $("#panoLook").onclick = () => {
 $("#panoHide").onclick = hidePano;
 
 /* ---------- using a creature's attacks and spells ---------- */
+/* A token's stat block with what it has equipped (weapons, a shield, a focus). A token with no stat block but a weapon gets plain stats. */
+function gearedCreature(e, lib) {
+  const items = state.inv?.[e.id] || [];
+  const base = (lib || []).find((c) => c.id === e.cid) || (hasGearAttacks(items) ? plainStats(e) : null);
+  return base ? withGear(base, items) : null;
+}
 /* From a stat block's "Use…": choose targets, and the server rolls it: attacks against armor class, the targets' own saves, damage. */
 async function dmUseAction({ kind, ref, tid, pre = [] }) {
   const actor = ent(tid);
   if (!actor) return;
   const lib = await ensureCreatures().list();
-  const cr = lib.find((c) => c.id === actor.cid);
+  creaturesCache = lib;
+  const cr = gearedCreature(actor, lib);
   if (!cr) { toast("That token isn't linked to a stat block."); return; }
   let attack = null, spell = null, label = "", extra = {};
   if (kind === "attack") {
@@ -2274,9 +2556,11 @@ async function checkOA(moverId, path, { dis = false } = {}) {
   const lib = await ensureCreatures().list().catch(() => []);
   const byCid = new Map(lib.map((c) => [c.id, c]));
   let touched = false;
-  for (const e of state.ents) {   // an enemy's reach comes from its stat block's melee attacks (kept on the token for the players' map)
-    if (e.type !== "enemy" || !byCid.has(e.cid)) continue;
-    const r = reachFromAttacks(byCid.get(e.cid).attacks);
+  for (const e of state.ents) {   // an enemy's reach comes from its melee attacks, equipped weapons included (kept on the token for the players' map)
+    if (e.type !== "enemy") continue;
+    const cr = gearedCreature(e, lib);
+    if (!cr) continue;
+    const r = reachFromAttacks(cr.attacks);
     if ((Number(e.reach) || 5) !== r) { e.reach = r; touched = true; }
   }
   const ids = oaTriggers({ mover, path, ents: state.ents, g: gridOf(), reachOf, canReact: (h) => !h.down && !(h.hp != null && h.hp <= 0) && !state.reacted?.[h.id] });
@@ -2284,7 +2568,7 @@ async function checkOA(moverId, path, { dis = false } = {}) {
   for (const hid of ids) {
     const h = ent(hid);
     if (h.type === "pc") { state.oa = (state.oa || []).filter((p) => now - p.t < OA_TTL); state.oa.push({ id: uid(), by: hid, at: moverId, name: mover.name, t: now }); touched = true; }
-    else oaQueue.push({ id: uid(), by: hid, at: moverId, t: now, attacks: (byCid.get(h.cid)?.attacks || []).filter((a) => a.kind === "melee" || a.kind === "either").map((a) => ({ id: a.id, name: a.name || "Attack" })) });
+    else oaQueue.push({ id: uid(), by: hid, at: moverId, t: now, attacks: (gearedCreature(h, lib)?.attacks || []).filter((a) => a.kind === "melee" || a.kind === "either").map((a) => ({ id: a.id, name: a.name || "Attack" })) });
   }
   if (touched) changed();
   renderOA();
@@ -2524,3 +2808,6 @@ function openSettings() {
     });
   });
 }
+
+/* ---------- sections that fold, a side panel that hides, a shorter top bar ---------- */
+setupDmLayout();

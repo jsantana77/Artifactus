@@ -51,10 +51,13 @@
 //   DELETE /api/account/characters/ID     delete (not while it is in a campaign)
 //   GET|PUT /api/account/char/ID          a character's sheet, notes, spells (compare-and-set on rev)
 //   GET    /api/account/bestiary      every creature from every campaign on the account (the DM's monster library)
+//   GET    /api/account/items         every item in every inventory of the account's campaigns (the DM's item library)
 //   POST   /api/account/join              ask to join a campaign with a character  { code, charId }
 //   DELETE /api/account/playing/CODE      leave a campaign, or cancel the request
 //   POST   /api/join/CODE                 DM answers a request     { action: "approve"|"deny", reqId, pid }
 //   DELETE /api/join/CODE/PID             DM unlinks a character from the table
+//   POST   /api/buy/CODE          a player asks to buy from an open shop  { id, shop, item, qty } -> { key }
+//   DELETE /api/buy/CODE/KEY      the DM answered it, or the player cancels it
 // A DM proves who they are with either the table PIN or "acct:<token>" in the x-pin header; the token only
 // works for tables the account owns. Player requests for a locked character carry the header x-player.
 import { raceById } from "../../public/races.js";
@@ -65,6 +68,7 @@ import { cleanFeats, featTotals } from "../../public/feats.js";
 import { classEffects, cleanCls } from "../../public/classfeatures.js";
 import { cleanClasses } from "../../public/multiclass.js";
 import { cleanHb, cleanRequests, protectHomebrew, hbActive } from "../../public/homebrew.js";
+import { withGear, plainStats, hasGearAttacks, shieldBonus, COINS, cleanItemList } from "../../public/npcgear.js";
 import { getStore } from "@netlify/blobs";
 import { parseDefenses, classifySpell, resolveAction, summarize, pcFromSheet, parseBonus, parseDamageText, parseAc, parseSaveList, modOf } from "../../public/actionrules.js";
 
@@ -119,11 +123,17 @@ function publicView(s) {
   const inv = { stash: s.inv?.stash || [] };
   for (const e of ents) if (e.type === "pc") inv[e.id] = s.inv?.[e.id] || [];
   const init = s.init || {};
+  // An NPC's shop the DM has opened: everything it isn't using itself is for sale. (Other NPC and enemy inventories stay hidden.)
+  const shopView = (Array.isArray(s.shops) ? s.shops : []).map((id) => {
+    const e = (s.ents || []).find((x) => x.id === id && x.type !== "pc");
+    return e ? { id, name: e.name, items: (s.inv?.[id] || []).filter((it) => it && typeof it === "object" && it.use !== true).map(({ use, ...it }) => it) } : null;
+  }).filter(Boolean);
   return {
     ...s,
     ver: undefined,   // (the DM screens' sync counter)
     ents,
     inv,
+    shopView,
     objectives: (s.objectives || []).filter((o) => !o.hidden).map(({ loc, ...o }) => o),   // which saved map an objective is tied to is the DM's business
     init: {
       ...init,
@@ -220,6 +230,7 @@ function cleanChar(c) {
     classes: mcl,
     requests: cleanRequests(c.requests),
     gear: cleanGearList(c.gear),
+    items: cleanItemList(c.items),   // the character's own equipment, from before a campaign (it moves to the DM's inventory on joining one)
     feats: cleanFeats(c.feats),
     cls: cleanCls(c.cls),
     info: {
@@ -391,7 +402,7 @@ async function acctFromToken(store, token) {
   return a && (await acctToken(a)) === `${id}.${sig}` ? a : null;
 }
 async function purgeRoom(store, room) {
-  const kinds = ["state", "map", "fog", "thumb", "img", "pano", "panothumb", "sub", "pcu", "mvreq", "pings", "roll", "sheet", "login", "lib", "camp", "bestiary", "locs", "own", "joinreq", "meta"];
+  const kinds = ["state", "map", "fog", "thumb", "img", "pano", "panothumb", "sub", "pcu", "mvreq", "pings", "roll", "sheet", "login", "lib", "camp", "bestiary", "locs", "own", "joinreq", "buyreq", "meta"];
   for (const k of kinds) {
     const { blobs } = await store.list({ prefix: `${k}/${room}` });
     await Promise.all(blobs.map((b) => store.delete(b.key)));
@@ -642,6 +653,9 @@ export default async (req) => {
       a.characters ||= [];
       a.playing ||= [];
       const charKey = (id) => `char/${a.id}/${id}`;
+      // The campaigns a character is playing in right now (that still exist).
+      const activeIn = async (charId) => (await Promise.all(a.playing.filter((p) => p.charId === charId && p.status === "active")
+        .map(async (p) => ((await store.get(`meta/${p.code}`, { type: "json" })) ? p.code : "")))).filter(Boolean);
       const summaryOf = (doc) => { const i = readSheet(doc).char.info; return i.class ? `${i.class} ${i.level}` : `Level ${i.level}`; };
 
       // Every creature from every campaign on this account, for the DM's monster library.
@@ -660,6 +674,31 @@ export default async (req) => {
           if (truncated) break;
         }
         return reply({ creatures: out, truncated });
+      }
+
+      // Every item in every inventory of every campaign on this account, for the DM's item library (one of each name and kind).
+      if (sub === "items" && req.method === "GET") {
+        const out = [], seen = new Set();
+        let bytes = 0, truncated = false;
+        for (const c of campaigns()) {
+          const [st, camp] = await Promise.all([store.get(`state/${c.code}`, { type: "json" }), store.get(`camp/${c.code}`, { type: "json" })]);
+          if (!st) continue;
+          const cname = camp?.campaign?.name?.trim() || c.name || `Campaign ${c.code}`;
+          const names = Object.fromEntries((st.ents || []).map((e) => [e.id, e.name]));
+          for (const [owner, list] of Object.entries(st.inv || {})) {
+            for (const it of cleanItemList(list)) {
+              const key = `${it.name.toLowerCase()}|${JSON.stringify(it.gear ? { ...it.gear, id: "", from: "" } : null)}|${it.note || ""}`;
+              if (seen.has(key)) continue;
+              const size = JSON.stringify(it).length;
+              if (bytes + size > 3000000) { truncated = true; break; }
+              seen.add(key); bytes += size;
+              out.push({ campaign: c.code, campaignName: cname, owner: owner === "stash" ? "Party stash" : owner === "dm" ? "DM only" : names[owner] || "", item: it });
+            }
+            if (truncated) break;
+          }
+          if (truncated) break;
+        }
+        return reply({ items: out, truncated });
       }
 
       if (sub === "me" && req.method === "GET") {
@@ -714,6 +753,7 @@ export default async (req) => {
         if (Number(body.rev || 0) !== (cur.rev || 0)) return reply({ error: "Changed elsewhere.", current: cur }, 409);
         const out = { ...cleanSheet(body.sheet || {}), rev: (cur.rev || 0) + 1 };
         protectHomebrew(cur.char, out.char, { homebrew: true });   // (in their library: a DM's decisions stand, and changes wait for one)
+        if (JSON.stringify(out.char.items) !== JSON.stringify(cur.char.items) && (await activeIn(id)).length) out.char.items = cur.char.items;   // (in a campaign, the DM keeps their inventory)
         await store.setJSON(charKey(id), { ...out, name: raw?.name || a.characters.find((x) => x.id === id).name });
         return reply({ sheet: out });
       }
@@ -729,7 +769,10 @@ export default async (req) => {
         if (existing && existing.status !== "denied") return fail(409, existing.status === "pending" ? "You've already asked to join that campaign with this character. Wait for the DM." : "That character is already in that campaign.");
         a.playing = a.playing.filter((p) => !(p.code === code && p.charId === c.id));
         const reqId = `${a.id}.${c.id}`;
-        await store.setJSON(`joinreq/${code}/${reqId}`, { reqId, acct: a.id, acctName: a.name, charId: c.id, charName: c.name, summary: summaryOf(await store.get(charKey(c.id), { type: "json" })), t: Date.now() });
+        const cdoc = await store.get(charKey(c.id), { type: "json" });
+        const own = readSheet(cdoc).char.items;   // (their own equipment: it moves to the DM's inventory if they're let in)
+        const brings = own.length ? str(`${own.length} item${own.length === 1 ? "" : "s"}: ${own.map((it) => `${it.name}${it.qty > 1 ? ` ×${it.qty}` : ""}`).join(", ")}`, 240) : "";
+        await store.setJSON(`joinreq/${code}/${reqId}`, { reqId, acct: a.id, acctName: a.name, charId: c.id, charName: c.name, summary: summaryOf(cdoc), brings, t: Date.now() });
         a.playing.push({ code, charId: c.id, status: "pending", t: Date.now() });
         await store.setJSON(acctKey(a.id), a);
         return reply({ ok: true });
@@ -1065,7 +1108,8 @@ export default async (req) => {
         } else return fail(400, "Choose an attack or a spell.");
         sheetBox = { key, raw, sheet };
       } else {
-        const cr = creatureOf(actorEnt);
+        const gear = state.inv?.[actorEnt.id] || [];   // what it carries: equipped weapons are attacks too, a magic focus helps its spells
+        const cr = withGear(creatureOf(actorEnt) || (hasGearAttacks(gear) ? plainStats(actorEnt) : null), gear);
         if (!cr) return fail(400, "That token isn't linked to a stat block in the library, so it has nothing to use.");
         if (b.kind === "attack") {
           const a = (cr.attacks || []).find((x) => x.id === cleanId(b.ref));
@@ -1098,6 +1142,7 @@ export default async (req) => {
             Object.assign(save, parseSaveList(cr.saves));
             Object.assign(defense, parseDefenses(cr.resist));   // (the stat block's resistances and immunities)
           }
+          if (ac != null) ac += shieldBonus(state.inv?.[e.id]);   // a shield it has equipped
         }
         return { id: e.id, name: e.name, ac, save, ...defense, kind: e.type === "pc" ? "" : creatureOf(e)?.kind || "" };
       };
@@ -1196,7 +1241,10 @@ export default async (req) => {
       if (!state?.ents?.some((x) => x.id === pid && x.type === "pc")) return fail(400, "Pick one of the player characters.");
       if (Number(body.rev || 0) !== (cur.rev || 0)) return reply({ error: "Changed elsewhere.", current: cur }, 409);
       const out = { ...cleanSheet(body.sheet || {}), rev: (cur.rev || 0) + 1 };
-      if (!(await isDm(req.headers.get("x-pin")))) protectHomebrew(cur.char, out.char, state.rules);   // only the DM decides on homebrew
+      if (!(await isDm(req.headers.get("x-pin")))) {
+        protectHomebrew(cur.char, out.char, state.rules);   // only the DM decides on homebrew
+        out.char.items = cur.char.items;                    // and in a campaign, what a character carries is the DM's inventory: a player can't add to it here
+      }
       await store.setJSON(key, raw?.name ? { ...out, name: raw.name } : out);
       return reply({ sheet: out });
     }
@@ -1388,6 +1436,39 @@ export default async (req) => {
     }
 
     // A player asks to move their character. Nothing moves until the DM approves.
+    // A player asks to buy something from a shop the DM has opened. The DM sells it (or doesn't) from the DM screen.
+    if (route === "buy" && req.method === "POST") {
+      const b = await req.json().catch(() => ({}));
+      const state = await store.get(`state/${room}`, { type: "json" });
+      const buyer = state?.ents?.find((e) => e.id === cleanId(b.id) && e.type === "pc");
+      if (!buyer) return fail(400, "Pick one of the player characters.");
+      if (!(await mayActAs(buyer.id))) return needLogin();
+      const shopId = cleanId(b.shop);
+      const seller = (state.ents || []).find((e) => e.id === shopId && e.type !== "pc");
+      if (!seller || !(Array.isArray(state.shops) && state.shops.includes(shopId))) return fail(409, "That shop is closed.");
+      const it = (state.inv?.[shopId] || []).find((x) => x && x.id === cleanId(b.item) && x.use !== true);
+      if (!it) return fail(404, "That isn't for sale any more.");
+      const qty = Math.max(1, Math.min(Math.max(1, Number(it.qty) || 1), Math.round(Number(b.qty) || 1)));
+      const sheet = readSheet(await store.get(await sheetKeyFor(buyer.id), { type: "json" }));
+      const key = cleanId(`${buyer.id}x${it.id}`);   // (asking again for the same thing replaces the request)
+      const price = Math.max(0, Math.round(Number(it.price) || 0));
+      const rec = { key, id: buyer.id, name: buyer.name, shop: shopId, shopName: seller.name, item: it.id, itemName: String(it.name || "").slice(0, 60), qty,
+        price, coin: COINS.includes(it.coin) ? it.coin : "gp", coins: sheet.char.coins, t: Date.now() };
+      const held = (await store.list({ prefix: `buyreq/${room}/` })).blobs;
+      if (held.length >= 60 && !held.some((x) => x.key === `buyreq/${room}/${key}`)) return fail(429, "Your DM has a lot of purchases to answer. Try again in a moment.");
+      await store.setJSON(`buyreq/${room}/${key}`, rec);
+      return reply({ ok: true, key, t: rec.t });
+    }
+    if (route === "buy" && req.method === "DELETE") {
+      const key = cleanId(rawId);
+      if (!key) return fail(400, "Missing id.");
+      const rec = await store.get(`buyreq/${room}/${key}`, { type: "json" });
+      if (!rec) return reply({ ok: true, gone: true });   // (already answered, maybe on another screen)
+      if (!(await mayActAs(rec.id))) return needLogin();
+      await store.delete(`buyreq/${room}/${key}`);
+      return reply({ ok: true });
+    }
+
     if (route === "move" && req.method === "POST") {
       const { id, x, y, path: rawPath, dash, disengage } = await req.json().catch(() => ({}));
       let path = null;
@@ -1451,7 +1532,11 @@ export default async (req) => {
       entry.pid = id;
       await store.setJSON(acctKey(acc.id), acc);
       await store.delete(reqKey);
-      return reply({ ok: true, name: char.name, player: acc.name, summary: jr.summary || "" });
+      // What they bring (their own equipment, from the item library): from now on it's in the DM's inventory, in their column
+      const ckey = `char/${acc.id}/${char.id}`, craw = await store.get(ckey, { type: "json" });
+      const items = cleanItemList(craw?.char?.items);
+      if (items.length) await store.setJSON(ckey, { ...craw, char: { ...craw.char, items: [] }, rev: (craw.rev || 0) + 1 });
+      return reply({ ok: true, name: char.name, player: acc.name, summary: jr.summary || "", items });
     }
     if (route === "join" && req.method === "DELETE") {
       const denied = await dmOnly();
@@ -1473,8 +1558,8 @@ export default async (req) => {
         const items = await Promise.all(blobs.map((b) => store.get(b.key, { type: "json" })));
         return items.filter(Boolean).map((x) => ({ ...x, kind }));
       };
-      const [inits, hps, moves, joins] = await Promise.all([read(`sub/${room}/`, "init"), read(`pcu/${room}/`, "hp"), read(`mvreq/${room}/`, "move"), read(`joinreq/${room}/`, "join")]);
-      return reply([...inits, ...hps, ...moves, ...joins]);
+      const [inits, hps, moves, joins, buys] = await Promise.all([read(`sub/${room}/`, "init"), read(`pcu/${room}/`, "hp"), read(`mvreq/${room}/`, "move"), read(`joinreq/${room}/`, "join"), read(`buyreq/${room}/`, "buy")]);
+      return reply([...inits, ...hps, ...moves, ...joins, ...buys]);
     }
 
     return fail(404, "Not found.");

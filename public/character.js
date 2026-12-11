@@ -2,6 +2,8 @@ import { call, getAccount, clearAccount, esc } from "./common.js";
 import { SheetStore, mountBook, mountNotes } from "./sheet.js";
 import { mountChar, charOf } from "./charsheet.js";
 import { Library } from "./library.js";
+import { openItemLibrary } from "./itemlib.js";
+import { addOwnItem, payCoins, priceText, coinsText, ITEMS_MAX } from "./npcgear.js";
 
 const $ = (s) => document.querySelector(s);
 const acct = getAccount();
@@ -27,7 +29,27 @@ const sheetHp = {
   get() { const cb = charOf(store.view).combat; return { hp: cb.hp ?? null, maxHp: cb.maxHp ?? null, pending: false }; },
   async set(hp, maxHp) { store.mutate((d) => { const cb = charOf(d).combat; cb.hp = hp; if (maxHp != null) cb.maxHp = maxHp; }); return " Saved."; },
 };
-mountChar($("#paneSheet"), store, { hp: sheetHp });
+/* Equipment: the item library is here until the character is in a campaign; then the DM's Inventory tab holds what they carry. */
+let playing = { campaign: "", pending: "" };
+const charApi = mountChar($("#paneSheet"), store, { hp: sheetHp, equipment: { status: () => playing, openLibrary } });
+async function openLibrary() {
+  await loadName();   // (the DM may have let them in since this page opened)
+  if (playing.campaign) { toast(`This character is in ${playing.campaign} now: your DM keeps your inventory there.`); return; }
+  openItemLibrary({ doc: document, who: "char",
+    onAdd(item, { pay }) {
+      const c = charOf(store.view), cost = (Number(item.price) || 0) * item.qty;
+      if ((c.items || []).length >= ITEMS_MAX) throw new Error(`That's the most items a character can carry here (${ITEMS_MAX}).`);
+      if (item.gear && (c.gear || []).length >= 30) throw new Error("Your sheet already has 30 weapons, shields and foci. Remove one under Weapons and attacks first.");
+      if (pay && cost && !payCoins(c.coins, cost, item.coin)) throw new Error(`Not enough coins: that's ${priceText(cost, item.coin)}, and you have ${coinsText(c.coins)}.`);
+      store.mutate((d) => {
+        const ch = charOf(d);
+        if ((ch.items || []).some((x) => x.id === item.id)) return;
+        if (pay && cost) { const left = payCoins(ch.coins, cost, item.coin); if (!left) return; Object.assign(ch.coins, left); }
+        addOwnItem(ch, item);
+      });
+      return `${item.name}${item.qty > 1 ? ` ×${item.qty}` : ""} added to your equipment.${pay && cost ? ` You paid ${priceText(cost, item.coin)}.` : ""}`;
+    } });
+}
 mountBook($("#paneSpells"), store, { canEdit: true, library });
 mountNotes($("#paneNotes"), store, { canEdit: true });
 
@@ -59,6 +81,9 @@ async function loadName() {
     name = c.name;
     $("#charName").textContent = name;
     document.title = `${name} · DM Table`;
+    const mine = (r.playing || []).filter((p) => p.charId === id);
+    const next = { campaign: mine.find((p) => p.status === "active")?.campaign || "", pending: mine.find((p) => p.status === "pending")?.campaign || "" };
+    if (JSON.stringify(next) !== JSON.stringify(playing)) { playing = next; charApi.redraw(); }
   } catch (err) {
     if (err.status === 401) { clearAccount(); location.replace("/"); }
   }

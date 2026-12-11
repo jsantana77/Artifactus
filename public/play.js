@@ -1,3 +1,4 @@
+import { itemMetaHTML, priceOf, priceText, coinsText, coinsCp, COIN_CP, noteHTML } from "./npcgear.js";
 import { openActionDialog } from "./actions.js";
 import { openPanoOverlay } from "./panoview.js";
 import { pcFromSheet, parseBonus } from "./actionrules.js";
@@ -30,8 +31,8 @@ if (!room) { location.replace("/"); throw new Error("No table"); }
 $("#pcode").textContent = room;
 
 const EMPTY_MAP = "Waiting for the DM to show the map…";
-const TITLES = { init: "Initiative", goals: "Goals", camp: "Campaign", inv: "Items", char: "Character sheet", spells: "Spells", notes: "Notes", dice: "Dice" };
-const PANES = { init: "sheetBody", goals: "sheetBody", camp: "campBody", inv: "sheetBody", char: "charBody", spells: "spellBody", notes: "noteBody", dice: "diceBody" };
+const TITLES = { init: "Initiative", goals: "Goals", camp: "Campaign", inv: "Items", shop: "Shop", char: "Character sheet", spells: "Spells", notes: "Notes", dice: "Dice" };
+const PANES = { init: "sheetBody", goals: "sheetBody", camp: "campBody", inv: "sheetBody", shop: "sheetBody", char: "charBody", spells: "spellBody", notes: "noteBody", dice: "diceBody" };
 
 let st = null, rev = "", ft = 0, pt = 0, feed = null, sheet = null, sheetKey = "", initMsg = "";
 let mod = parseInt(localStorage.getItem("mod:" + room)) || 0;
@@ -499,8 +500,68 @@ const loginPrompt = (what) => `<p class="empty">Log in to your character to ${wh
 
 function itemList(items) {
   if (!items || !items.length) return '<p class="empty">Nothing here yet.</p>';
-  return `<ul class="pitems">${items.map((it) =>
-    `<li><span><b>${esc(it.name)}</b>${it.gear ? `<small>${esc(gearSummary(it.gear))}</small>` : ""}${it.note ? `<small>${esc(it.note)}</small>` : ""}</span><span>×${it.qty}</span></li>`).join("")}</ul>`;
+  return `<ul class="pitems">${items.map((it) => {
+    const meta = itemMetaHTML(it);
+    return `<li><span><b>${esc(it.name)}</b>${meta ? `<span class="imeta">${meta}</span>` : ""}${noteHTML(it.note)}</span><span>×${it.qty}</span></li>`;
+  }).join("")}</ul>`;
+}
+
+/* ---------- shops the DM has opened: what's for sale, and asking to buy it ---------- */
+const BUYKEY = "buys:" + room;
+const pendingBuys = new Map((() => { try { return JSON.parse(sessionStorage.getItem(BUYKEY) || "[]"); } catch { return []; } })());   // "shop:item" -> { key, qty, t, pid }
+const savePending = () => { try { sessionStorage.setItem(BUYKEY, JSON.stringify([...pendingBuys])); } catch {} };
+let saleSeen = null;   // the newest answer from the DM already shown
+function shopHTML() {
+  const shops = st.shopView || [];
+  if (!shops.length) return '<p class="empty">No shop is open right now.</p>';
+  const coins = me && store?.loaded ? charOf(store.view).coins : null;
+  const head = !me ? loginPrompt("buy things") : coins ? `<p class="shopcoins">Your coins: <b>${esc(coinsText(coins))}</b></p>` : "";
+  return head + shops.map((sh) => `<section class="shop" data-shop="${esc(sh.id)}"><h3 class="shophead">${esc(sh.name)}</h3>
+    ${sh.items.length ? `<ul class="shopitems">${sh.items.map((it) => {
+      const p = priceOf(it), pend = pendingBuys.get(`${sh.id}:${it.id}`);
+      const short = !!(p && coins && coinsCp(coins) < p.n * COIN_CP[p.coin]);
+      const meta = itemMetaHTML(it, { price: false });
+      return `<li data-item="${esc(it.id)}">
+        <div class="sitop"><b>${esc(it.name)}</b><span class="siprice">${p ? esc(priceText(p.n, p.coin)) + (Number(it.qty) > 1 ? " each" : "") : "Ask"}</span></div>
+        ${meta || Number(it.qty) > 1 ? `<div class="simeta">${meta}${Number(it.qty) > 1 ? ` <small>${Number(it.qty)} available</small>` : ""}</div>` : ""}
+        ${noteHTML(it.note, { cls: "sidesc", tag: "p", max: 280 })}
+        ${!me ? "" : pend && pend.pid === me ? `<p class="sipend">You asked to buy ${pend.qty > 1 ? `${pend.qty} of ` : ""}this. Waiting for your DM… <button class="btn small ghost" type="button" data-bcancel>Cancel</button></p>`
+          : `<div class="sibuy">${Number(it.qty) > 1 ? `<label class="cf"><span>How many</span><input type="number" min="1" max="${Number(it.qty)}" value="1" data-bqty inputmode="numeric"></label>` : ""}<button class="btn small primary" type="button" data-buy>Ask to buy</button>${short ? '<small class="sishort">That costs more than you have.</small>' : ""}</div>`}
+      </li>`;
+    }).join("")}</ul>` : '<p class="empty">Nothing for sale right now.</p>'}
+  </section>`).join("");
+}
+let shopStoreBusy = false;
+function loadShopStore() {
+  if (shopStoreBusy) return;
+  shopStoreBusy = true;
+  bindStore();
+  Promise.resolve(store?.load?.()).catch(() => {}).finally(() => { shopStoreBusy = false; if (sheet === "shop" && store?.loaded) renderSheet(true); });
+}
+/* After each update: show the Shop button while a shop is open, and the DM's answers to what this player asked for. */
+function syncShop() {
+  if (!st) return;
+  const open = (st.shopView || []).length > 0;
+  const btn = $("#shopBtn");
+  if (btn) btn.hidden = !open;
+  if (!open && sheet === "shop") { sheet = null; mapMsg("The shop has closed."); renderSheet(true); }
+  const sales = Array.isArray(st.sales) ? st.sales : [];
+  if (saleSeen === null) saleSeen = Number(sessionStorage.getItem("saleSeen:" + room)) || sales.reduce((m, s) => Math.max(m, s.t || 0), 0);   // (don't replay old news on a fresh page)
+  let news = false, gotCoins = false;
+  for (const s of sales) {
+    if (s.key) for (const [k, p] of pendingBuys) if (p.key === s.key && (s.t || 0) >= (p.t || 0)) { pendingBuys.delete(k); news = true; }
+    if (s.pid !== me || (s.t || 0) <= saleSeen) continue;
+    saleSeen = s.t;
+    mapMsg(s.text, 8000);
+    news = true;
+    if (s.ok) gotCoins = true;
+  }
+  for (const [k, p] of pendingBuys) if (Date.now() - (p.t || 0) > 20 * 60000) { pendingBuys.delete(k); news = true; }   // (an old request the DM never answered)
+  try { sessionStorage.setItem("saleSeen:" + room, String(saleSeen || 0)); } catch {}
+  if (news) savePending();
+  if (gotCoins && store?.loaded) Promise.resolve(store.load()).catch(() => {}).finally(() => { if (sheet === "shop") renderSheet(true); });   // (the coins on their sheet changed)
+  if (news && sheet === "shop") renderSheet(true);
+  if (sheet === "shop" && me && !store?.loaded) loadShopStore();
 }
 
 /* Spells and notes live in a per-character sheet saved on the server. */
@@ -585,6 +646,7 @@ function renderSheet(force) {
   const key = sheet + JSON.stringify(
     sheet === "init" ? [st.init, st.ents.map((e) => [e.id, e.name, e.hp, e.maxHp, e.down]), me, initMsg]
     : sheet === "goals" ? st.objectives || []
+    : sheet === "shop" ? [st.shopView || [], me, [...pendingBuys.entries()], me && store?.loaded ? charOf(store.view).coins : null]
     : [st.inv, pcs.map((p) => [p.id, p.name]), me]);
   if (!force && key === sheetKey) return;
   // Don't wipe what the player is typing.
@@ -633,6 +695,9 @@ function renderSheet(force) {
     };
     body.innerHTML = objs.length ? group("active", "Active") + group("done", "Completed") + group("failed", "Failed")
       : '<p class="empty">Your DM hasn\'t shared any goals yet.</p>';
+  } else if (sheet === "shop") {
+    if (me && !store?.loaded) loadShopStore();   // (their coins)
+    body.innerHTML = shopHTML();
   } else {
     body.innerHTML = (me ? itemList(st.inv[me]) : loginPrompt("see your items")) +
       `<p class="plabel">Party stash</p>` + itemList(st.inv.stash);
@@ -701,6 +766,35 @@ $("#sheetBody").addEventListener("input", (e) => {
   if (e.target.id === "modIn") {
     mod = parseInt(e.target.value) || 0;
     localStorage.setItem("mod:" + room, mod);
+  }
+});
+$("#sheetBody").addEventListener("click", async (e) => {
+  if (sheet !== "shop") return;
+  const li = e.target.closest("[data-item]"), sh = e.target.closest("[data-shop]");
+  if (!li || !sh || !me) return;
+  const k = `${sh.dataset.shop}:${li.dataset.item}`;
+  const buy = e.target.closest("[data-buy]");
+  if (buy) {
+    buy.disabled = true;
+    const qty = Math.max(1, Math.round(Number(li.querySelector("[data-bqty]")?.value) || 1));
+    try {
+      const r = await call(`buy/${room}`, { method: "POST", body: { id: me, shop: sh.dataset.shop, item: li.dataset.item, qty }, ...auth() });
+      pendingBuys.set(k, { key: r.key, qty, t: r.t, pid: me });
+      savePending();
+      mapMsg("Asked your DM. Their answer will show up here.");
+    } catch (err) {
+      if (err.status === 401) logout("Please log in again to buy things.");
+      else mapMsg(err.message || "That didn't go through. Try again.", 6000);
+    }
+    renderSheet(true);
+    return;
+  }
+  if (e.target.closest("[data-bcancel]")) {
+    const p = pendingBuys.get(k);
+    if (p) call(`buy/${room}/${p.key}`, { method: "DELETE", ...auth() }).catch(() => {});
+    pendingBuys.delete(k);
+    savePending();
+    renderSheet(true);
   }
 });
 $("#sheetBody").addEventListener("click", (e) => {
@@ -838,7 +932,7 @@ const schedule = () => { clearTimeout(timer); timer = setTimeout(poll, 2000); };
 /* ---------- weapons, shields and foci the DM gives this character appear on their sheet ---------- */
 function syncMyGear() {
   if (!store || !store.loaded || !st?.inv) return;
-  const items = st.inv[me] || [], probe = JSON.parse(JSON.stringify(charOf(store.view)));
+  const items = [...(st.inv[me] || []), ...(charOf(store.view).items || [])], probe = JSON.parse(JSON.stringify(charOf(store.view)));   // (their own equipment, until the DM's page moves it into the inventory)
   if (syncGearFromItems(probe, items)) store.mutate((d) => syncGearFromItems(charOf(d), items), { key: "gear-sync", delay: 300 });
 }
 
@@ -975,6 +1069,7 @@ async function poll() {
       }
       render();
       followTurn();
+      syncShop();
       syncPano();
       syncMyGear();
       syncOA();

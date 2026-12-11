@@ -27,7 +27,7 @@ ol,ul{list-style:none;margin:0;padding:0}
 .btn.ghost{background:transparent}
 .btn.small{min-height:32px;padding:.15rem .6rem;font-size:.9rem}
 .btn[aria-pressed="true"]{background:var(--brass);border-color:var(--brass);color:var(--brass-ink)}
-input[type=text],input[type=number],input[type=password],select,textarea{
+input[type=text],input[type=search],input[type=number],input[type=password],select,textarea{
   background:#121722;border:1px solid var(--line);border-radius:8px;padding:.45rem .65rem;min-height:40px;width:100%}
 input[type=checkbox]{width:1.1rem;height:1.1rem;accent-color:var(--brass)}
 input[type=range]{accent-color:var(--brass)}
@@ -368,7 +368,7 @@ dialog h2{margin-bottom:1rem}
 .cfields{display:grid;gap:.9rem;max-width:860px}
 .cfield{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:.7rem .8rem}
 .cfield header{display:flex;justify-content:space-between;align-items:baseline;gap:.6rem;flex-wrap:wrap;margin-bottom:.4rem}
-.cfield header>label:first-child{font-family:var(--serif);font-weight:700;font-size:1.12rem;color:var(--text)}
+.cfield header>label:not(.check){font-family:var(--serif);font-weight:700;font-size:1.12rem;color:var(--text)}
 .cfield .shr{font-size:.92rem;color:var(--mute)}
 .cfield textarea{resize:vertical;min-height:5rem;line-height:1.5}
 .sessions{display:grid;grid-template-columns:260px minmax(0,1fr);gap:1rem;align-items:start}
@@ -1009,3 +1009,213 @@ h4.gh small{color:var(--mute);font-weight:400}
 .hbhead small{color:var(--mute)}
 .hbtag{margin-left:.4rem;font-size:.75rem;padding:.1rem .45rem;border-radius:99px;border:1px solid var(--line)}
 .hbtag.pending{border-color:#b8902f;color:#e3c374}.hbtag.approved{border-color:#3f7d4f;color:#8fd19e}.hbtag.vetoed{border-color:#8a3a3a;color:#f09a9a}.hbtag.changes{border-color:#4a6fa5;color:#9cc0f0}
+
+/* ---------- what NPCs and enemies carry, shops, and selling ---------- */
+.rar{display:inline-block;font-size:.72rem;font-weight:700;letter-spacing:.02em;padding:.05rem .4rem;border-radius:99px;border:1px solid currentColor;vertical-align:.08em;white-space:nowrap}
+.rar.common{color:#c9cdd6}.rar.uncommon{color:#5ccf62}.rar.rare{color:#62a2ee}.rar.veryrare{color:#b67ff0}.rar.legendary{color:#f4a640}.rar.artifact{color:#e07a5f}
+.imeta{display:flex;flex-wrap:wrap;gap:.15rem .45rem;align-items:baseline;min-width:0}
+.imeta small{white-space:normal!important}
+.iprice{color:var(--brass)!important}
+.item .imain .imeta small{white-space:normal}
+.ieq{margin-top:.25rem;font:inherit;font-size:.75rem;padding:.1rem .5rem;border-radius:99px;border:1px solid var(--line);background:transparent;color:var(--mute);cursor:pointer;min-height:26px}
+.ieq[aria-pressed="true"]{background:#33402a;border-color:#6f8f4f;color:#cfe8b5}
+.col.npcinv{border-color:#6b3b44}
+.col.npcinv.npc{border-color:#6b5631}
+.col.npcinv.shop{border-color:var(--brass);box-shadow:0 0 0 1px var(--brass) inset}
+.col.addinv{border-style:dashed;flex-basis:240px}
+.col.addinv select{margin-top:.3rem}
+.col.flash{animation:colflash 1.6s ease}
+@keyframes colflash{0%,60%{outline:3px solid var(--brass);outline-offset:2px}100%{outline:0 solid transparent}}
+.colbtns{display:flex;gap:.4rem;flex-wrap:wrap;margin:-.2rem 0 .5rem}
+.itemform{display:grid;gap:.15rem;max-width:36rem}
+.itemgrid{display:grid;grid-template-columns:5.5rem minmax(0,1fr) minmax(0,1.3fr);gap:.6rem}
+.pricebox{display:flex;gap:.3rem;align-items:center}
+.pricebox input{min-width:0;flex:1}
+.pricebox select{width:auto;min-width:4.2rem}
+.itemform textarea{width:100%;resize:vertical}
+.itemform .check small{color:var(--mute)}
+.sellbox{border:1px solid var(--brass);border-radius:10px;padding:.4rem .7rem .2rem;margin:.6rem 0 .2rem}
+.sellbox legend{color:var(--brass);padding:0 .3rem}
+.sellrow{display:flex;flex-wrap:wrap;gap:.5rem;align-items:end}
+.sellrow .cf{flex:1 1 7rem}
+.sellrow .cf:has(.pricebox),.sellrow .cf.sprice{flex:1.4 1 10rem}
+.pricebox input{min-width:4rem}
+.eqhint{margin:-.1rem 0 .4rem 1.9rem}
+@media (max-width:560px){.itemgrid{grid-template-columns:5rem minmax(0,1fr)}.itemgrid>.field:last-child{grid-column:1/-1}}
+/* the DM's purchase requests (bottom right; opportunity attacks are bottom left) */
+.oabar.buybar{left:auto;right:1rem;border-color:var(--brass)}
+.oabar.buybar h3{color:var(--brass)}
+.buyrow{border-top:1px solid var(--line);padding-top:.4rem}
+.buyrow:first-of-type{border-top:0}
+.buyrow small{display:block;color:var(--mute)}
+.buyprice{flex:0 0 8.5rem}
+.buyprice .pricebox b{color:var(--mute);font-weight:400}
+.buyrow .msg{flex-basis:100%;margin:0}
+@media (max-width:760px){.oabar.buybar{left:1rem;bottom:auto;top:4.5rem}}
+/* a creature's equipment on its stat card */
+.sc-equip{margin:.2rem 0 .4rem;padding-left:1.1rem}
+.sc-equip li{margin:.2rem 0}
+.sc-equip .sc-more{display:block;color:var(--mute);font-size:.9em}
+.eqtag{color:#9fd18a}
+/* the player's shop */
+.shopbtn:not([hidden]):not([aria-pressed="true"]){border-color:var(--brass);color:var(--brass)}
+.shopcoins{margin:.2rem 0 .6rem;color:var(--mute)}
+.shopcoins b{color:var(--text)}
+.shop+.shop{margin-top:1rem}
+.shophead{font-size:1.1rem;color:var(--brass);margin:.2rem 0 .3rem}
+.shopitems{list-style:none;margin:0;padding:0}
+.shopitems li{border-bottom:1px solid var(--line);padding:.55rem .1rem}
+.sitop{display:flex;justify-content:space-between;gap:.6rem;align-items:baseline}
+.siprice{color:var(--brass);font-weight:700;white-space:nowrap}
+.simeta{display:flex;flex-wrap:wrap;gap:.15rem .45rem;margin-top:.15rem}
+.simeta small{color:var(--mute)}
+.sidesc{margin:.3rem 0 0;color:var(--mute);font-size:.92rem;white-space:pre-line}
+.sibuy{display:flex;gap:.5rem;align-items:end;flex-wrap:wrap;margin-top:.4rem}
+.sibuy .cf{flex:0 0 6.5rem}
+.sishort{color:var(--bad)}
+.sipend{margin:.4rem 0 0;color:var(--brass)}
+.pitems .imeta{margin-top:.1rem}
+.pitems .inote{white-space:pre-line}
+
+/* ---------- sections that fold, a side panel that hides, a shorter top bar (DM screen) ---------- */
+.ctog{appearance:none;border:0;background:transparent;color:var(--mute);width:32px;height:32px;min-height:32px;display:inline-grid;place-items:center;border-radius:8px;cursor:pointer;flex:0 0 auto;padding:0;font-size:1rem;line-height:1}
+.ctog:hover,.ctog:focus-visible{background:rgba(255,255,255,.08);color:var(--text)}
+.ctog span{display:inline-block;transition:transform .15s ease}
+.is-collapsed>.chead>.ctog span{transform:rotate(-90deg)}
+.ctog.worded{width:auto;padding:.15rem .65rem;font-size:.85rem;color:var(--mute)}
+@media (prefers-reduced-motion:reduce){.ctog span{transition:none}}
+.cbadge{display:inline-block;margin-left:.45rem;background:var(--brass);color:#1b1408;border-radius:99px;font:800 .75rem/1.45 var(--sans,inherit);padding:0 .45rem;vertical-align:.15em}
+/* the side panel */
+.sidehead{display:flex;gap:.35rem;align-items:center;margin:-.15rem 0 -.25rem}
+.side>.card>.card-head{align-items:center}
+.side>.card>.card-head>h2{flex:1;min-width:0;margin:0}
+.side>.card.is-collapsed>:not(.chead){display:none!important}
+.side>.card.is-collapsed{padding-top:.5rem;padding-bottom:.5rem}
+.side>.card.is-collapsed>.card-head{margin-bottom:0}
+.side>.card.flash{animation:colflash 1.5s ease}
+.combatwin .ctog,.combatwin .cbadge{display:none}
+.siderail{display:none}
+.app.side-min{grid-template-columns:minmax(0,1fr) 60px}
+.app.side-min .side{padding:.5rem .4rem}
+.app.side-min .side>:not(.siderail){display:none!important}
+.app.side-min .siderail{display:flex;flex-direction:column;gap:.4rem}
+.railbtn{position:relative;appearance:none;border:1px solid var(--line);background:#1a2030;color:var(--mute);border-radius:10px;padding:.4rem .1rem;font:inherit;font-size:.72rem;font-weight:700;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.05rem;min-height:44px}
+.railbtn:hover,.railbtn:focus-visible{color:var(--text);border-color:var(--mute)}
+.railbtn.show{color:var(--brass);border-color:var(--brass);font-size:1.15rem;min-height:52px}
+.railbtn.show small{font-size:.66rem;font-weight:700}
+.railbtn .rb{position:absolute;top:-7px;right:-5px;background:var(--brass);color:#1b1408;border-radius:99px;font-size:.7rem;line-height:1.35;padding:0 .38rem}
+@media (max-width:900px){.app.side-min{grid-template-columns:1fr}.app.side-min .siderail{flex-direction:row;flex-wrap:wrap}.app.side-min .railbtn{flex:1 0 64px}}
+/* the top bar */
+.top.compact .topx{display:none!important}
+/* the Party tab */
+#paneParty .pregion{display:flex;flex-direction:column;min-height:0}
+#glanceRegion{flex:0 0 auto;max-height:46%;overflow:auto}
+#cardsRegion{flex:1 1 0}
+#party>.pcard>.pchead>h2{margin:0}
+.rhead{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;padding:.35rem .8rem;border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:1}
+.rhead h2{font-size:1.05rem;margin:0}
+.rhead .hint{margin-left:auto}
+#paneParty .pregion.is-collapsed>:not(.chead){display:none!important}
+#paneParty .pregion.is-collapsed{flex:0 0 auto}
+#paneParty.cards-min #glanceRegion{max-height:none;flex:0 1 auto}
+#partyGlance{padding:.6rem .9rem .8rem}
+#party>.pcard.is-collapsed>:not(.chead){display:none!important}
+#party>.pcard.is-collapsed>.pchead{margin-bottom:0}
+#party>.pcard>.pchead>.ctog{margin-left:-.4rem}
+/* the map's tools */
+#paneMap.tools-min #sizeWrap,#paneMap.tools-min .gridbar,#paneMap.tools-min .fogbar{display:none!important}
+#paneMap>.maptools>.ctog.worded{margin-left:auto}
+/* inventory columns fold to a strip */
+#board>.col>header>h3{flex:1;min-width:0}
+#board>.col>header{align-items:center}
+#board>.col.is-collapsed{flex:0 0 56px;padding:.5rem .3rem}
+#board>.col.is-collapsed>:not(.chead){display:none!important}
+#board>.col.is-collapsed>.chead{flex-direction:column;align-items:center;gap:.6rem;margin:0}
+#board>.col.is-collapsed>.chead h3{writing-mode:vertical-rl;white-space:nowrap;font-size:.98rem;margin:0}
+#board>.col.is-collapsed>.chead .sub{writing-mode:vertical-rl;font-size:.75rem}
+/* objectives */
+#objList>.obj>header{align-items:center}
+#objList>.obj>header>h3{flex:1;min-width:0}
+#objList>.obj.is-collapsed>:not(.chead){display:none!important}
+/* NPCs & Enemies: the list hides, the editor's parts fold */
+.creabody.list-min{grid-template-columns:minmax(0,1fr)!important}
+.creabody.list-min>.crealist{display:none!important}
+#creaRoot .crea>.camphead>.ctog.worded{order:99}
+#creaRoot fieldset.crea-sec>legend.chead{display:flex;align-items:center;gap:.15rem;padding-left:.1rem}
+#creaRoot fieldset.crea-sec.is-collapsed>:not(.chead){display:none!important}
+#creaRoot fieldset.crea-sec.is-collapsed{padding-bottom:.35rem}
+/* campaign sections */
+#campRoot .cfield>header{align-items:center}
+#campRoot .cfield>header>label:not(.check){flex:1;min-width:0}
+#campRoot .cfield.is-collapsed>:not(.chead){display:none!important}
+#campRoot .cfield.is-collapsed>header{margin-bottom:0}
+.top.compact{gap:.4rem .7rem;padding-left:.8rem;padding-right:.8rem}
+.top.compact .tabs{gap:0}
+.top.compact .tabs button{padding:.4rem .55rem}
+.top.compact .sync{min-width:0}
+.top.compact .code{font-size:1.25rem}
+#party>.pcard>.pchead{flex-wrap:wrap;row-gap:.3rem}
+#party>.pcard>.pchead>h2{flex:1 1 9rem}
+
+/* the Party tab as a board, like the Inventory: one column per player, each scrolling on its own */
+#party.party{display:flex;gap:.8rem;overflow-x:auto;overflow-y:hidden;align-items:stretch;grid-template-columns:none;align-content:normal}
+#party>.pcard{flex:0 0 380px;display:flex;flex-direction:column;min-height:0;padding:.7rem .7rem 0}
+#party>.pcard>.pchead{flex:0 0 auto;margin-bottom:.35rem;padding-bottom:.35rem;border-bottom:1px solid var(--line)}
+#party>.pcard>.pbody{flex:1 1 auto;min-height:0;overflow:auto;padding-bottom:.8rem;overscroll-behavior:contain}
+#party>.pcard.is-collapsed{flex:0 0 56px;padding:.5rem .3rem}
+#party>.pcard.is-collapsed>.chead{flex-direction:column;align-items:center;gap:.6rem;border-bottom:0;margin:0;padding:0}
+#party>.pcard.is-collapsed>.chead>h2{writing-mode:vertical-rl;white-space:nowrap;font-size:1.05rem;flex:0 0 auto;overflow:visible}
+#party>.pcard.is-collapsed>.chead>:not(.ctog):not(h2){display:none}
+#party>.pcard.is-collapsed>.chead>.ctog{margin:0}
+#party>p.empty{align-self:flex-start}
+@media (max-width:560px){#party>.pcard{flex-basis:min(380px,88vw)}}
+
+/* ---------- the item library ---------- */
+.invtools .hint{margin:0}
+.coladd{display:flex;gap:.4rem;margin-top:.3rem}
+.coladd .btn{flex:1}
+.itemdlg{width:min(96vw,820px)}
+.itemdlg .monfilters select{max-width:100%}
+.itarget{display:flex;align-items:center;gap:.5rem;margin:.1rem 0 .4rem}
+.itarget select{width:auto;max-width:100%}
+.itemdlg [data-idone]{color:var(--ok);min-height:1.2em;margin:0 0 .3rem}
+.itemdlg .monrow small .rar{vertical-align:.04em}
+.itemprev{border-top:1px solid var(--line);padding-top:.5rem}
+.ipmeta{margin:0 0 .2rem;color:var(--mute);font-size:.9rem}
+.ipstats{margin:0 0 .35rem;font-weight:700}
+.ipstats:empty{display:none}
+.ipdesc{max-height:34dvh;overflow:auto;font-size:.95rem;line-height:1.45;padding-right:.3rem}
+.ipdesc p{margin:0 0 .55rem}
+.iptable{border-collapse:collapse;margin:.2rem 0 .7rem;font-size:.88rem}
+.iptable th,.iptable td{border:1px solid var(--line);padding:.2rem .5rem;text-align:left;vertical-align:top}
+.iptable th{color:var(--mute);font-weight:700}
+.ipform{display:flex;flex-wrap:wrap;gap:.5rem .8rem;align-items:end;margin-top:.5rem}
+.ipform .cf{min-width:0}
+.ipform .iqty input{width:5.5rem}
+.ipform .pricebox input{width:6.5rem;flex:0 0 auto}
+.ipform .check{align-self:center}
+.mname .brings{display:block;color:var(--mute);margin-top:.15rem}
+
+/* ---------- a character's own equipment (their own page) ---------- */
+.eqlist{list-style:none;margin:.3rem 0 .6rem;padding:0;display:grid;gap:.35rem}
+.eqrow{display:flex;gap:.45rem;align-items:center;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:.35rem .45rem}
+.eqmain{flex:1;min-width:0;display:grid;gap:.1rem}
+.eqname{background:none;border:0;padding:0;color:var(--text);font-weight:700;text-align:left;cursor:pointer;font-size:1rem}
+.eqname:disabled{cursor:default;color:var(--text);opacity:1}
+.eqname[aria-expanded="true"]{color:var(--brass)}
+.eqnote{white-space:pre-wrap;color:var(--mute);font-size:.9rem;margin-top:.2rem;max-height:14rem;overflow:auto}
+.eqqty{color:var(--mute);font-weight:700}
+.eqadd{display:flex;gap:.45rem;flex-wrap:wrap;align-items:center}
+.eqadd input{flex:1 1 10rem;min-width:0}
+.eqcamp{border-left:3px solid var(--brass);padding-left:.6rem}
+
+/* a long item description: its start, with More */
+.imore summary{list-style:none;cursor:pointer}
+.imore summary::-webkit-details-marker{display:none}
+.imore .imlink,.imore .imless{color:var(--brass);font-weight:700;white-space:nowrap}
+.imore .imless{display:none}
+.imore[open] .tease,.imore[open] .imlink{display:none}
+.imore[open] .imless{display:inline}
+.imore .ifull{display:block;white-space:pre-line}
+details.inote{display:block;color:var(--mute);font-size:.85em}
+details.sc-more{display:block}
