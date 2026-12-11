@@ -14,22 +14,39 @@ export const loadItems = () => (data ||= fetch("/srd-items.json")
 
 export const CATS = [["", "Everything"], ["weapon", "Weapons"], ["armor", "Armor"], ["shield", "Shields"], ["focus", "Spellcasting foci"],
   ["tool", "Tools and instruments"], ["potion", "Potions"], ["gear", "Adventuring gear"], ["magic", "Rings, wands, staffs and wondrous items"], ["mount", "Mounts and vehicles"]];
-/* Kinds of weapon, by the standard weapon each item is made from */
-export const WTYPES = [["", "Any weapon type"], ["dagger", "Daggers"], ["sword", "Swords"], ["axe", "Axes"], ["blunt", "Hammers, maces and clubs"], ["polearm", "Spears, staffs and polearms"],
-  ["bow", "Bows"], ["crossbow", "Crossbows"], ["other", "Other weapons (whips, slings, darts…)"]];
+/* Types, for the type filter: kinds of weapon (by the standard weapon an item is made from), of armor, and of things worn. */
+export const TYPE_GROUPS = [
+  ["Weapons", [["dagger", "Daggers"], ["sword", "Swords"], ["axe", "Axes"], ["blunt", "Hammers, maces and clubs"], ["polearm", "Spears, staffs and polearms"], ["bow", "Bows"], ["crossbow", "Crossbows"], ["other", "Other weapons (whips, slings, darts…)"]]],
+  ["Armor", [["light", "Light armor"], ["medium", "Medium armor"], ["heavy", "Heavy armor"], ["shield", "Shields"]]],
+  ["Worn and carried", [["boots", "Boots"], ["cloak", "Cloaks and mantles"], ["hands", "Gloves, gauntlets and bracers"], ["belt", "Belts"], ["head", "Helms, hats and circlets"], ["neck", "Amulets, necklaces and brooches"], ["ring", "Rings"], ["instrument", "Musical instruments"]]],
+];
+export const WTYPES = [["", "Any type"], ...TYPE_GROUPS.flatMap(([, l]) => l)];
 const WTYPE_OF = { dagger: "dagger", shortsword: "sword", longsword: "sword", greatsword: "sword", rapier: "sword", scimitar: "sword", handaxe: "axe", battleaxe: "axe", greataxe: "axe",
   club: "blunt", greatclub: "blunt", lighthammer: "blunt", mace: "blunt", maul: "blunt", morningstar: "blunt", warhammer: "blunt", flail: "blunt", warpick: "blunt",
   quarterstaff: "polearm", spear: "polearm", javelin: "polearm", glaive: "polearm", halberd: "polearm", lance: "polearm", pike: "polearm", trident: "polearm",
   shortbow: "bow", longbow: "bow", lightcrossbow: "crossbow", heavycrossbow: "crossbow", handcrossbow: "crossbow" };
-/* The weapon types an item can be: its own weapon's, or every one it can be made from ("Weapon, +1": any of them). */
+const WORN = [["boots", /\bboots?\b/i], ["cloak", /\b(cloak|cape)\b|mantle\b/i], ["hands", /\b(gloves?|gauntlets?|bracers?)\b/i], ["belt", /\bbelt\b/i],
+  ["head", /\b(helm|hat|circlet|headband|crown|diadem)\b/i], ["neck", /\b(amulet|necklace|periapt|medallion|brooch|pendant|scarab)\b/i], ["ring", /^ring\b|\bring of\b/i],
+  ["instrument", /\b(lute|lyre|harp|drum|flute|horn of|bagpipes|dulcimer|shawm|viol|pipes of|pan flute)\b|^horn$/i]];
+/* The types an item can be: its own weapon's or armor's, or every one it can be made from ("Weapon, +1": any of them). */
 function wtypesOf(e, all) {
-  if (e.gear?.kind !== "weapon" && !(e.cat === "weapon")) return [];
-  const ch = e.pick && e.cat === "weapon" ? pickChoices(e, all) : null;
-  if (ch) return [...new Set(ch.map((c) => WTYPE_OF[c.id] || "other"))];
-  if (e.gear?.base) return [WTYPE_OF[e.gear.base] || "other"];
-  if (/\bsword|blade\b/i.test(e.name)) return ["sword"];
-  if (/\bbow\b/i.test(e.name)) return ["bow"];
-  return ["other"];
+  if (e.cat === "shield" || e.gear?.kind === "shield") return ["shield"];
+  if (e.gear?.kind === "focus" && e.gear.base === "instrument") return ["instrument"];
+  if (e.grp === "Musical Instrument") return ["instrument"];
+  if (e.cat === "armor") {
+    const ch = e.pick ? pickChoices(e, all) : null;
+    const bases = ch ? ch.map((c) => all.find((x) => x.id === c.id)) : [e.armor?.base ? e : all.find((x) => x.id === e.armorBase)];
+    return [...new Set(bases.map((x) => x?.armor?.type).filter(Boolean))];
+  }
+  if (e.cat === "weapon" || e.gear?.kind === "weapon") {
+    const ch = e.pick ? pickChoices(e, all) : null;
+    if (ch) return [...new Set(ch.map((c) => WTYPE_OF[c.id] || "other"))];
+    if (e.gear?.base) return [WTYPE_OF[e.gear.base] || "other"];
+    if (/\bsword|blade\b/i.test(e.name)) return ["sword"];
+    if (/\bbow\b/i.test(e.name)) return ["bow"];
+    return ["other"];
+  }
+  return WORN.filter(([, re]) => re.test(e.name)).map(([k]) => k);
 }
 const RARS = [["", "Any rarity"], ["none", "Not magic"], ["magic", "Any magic item"], ...RARITIES.filter(([k]) => k)];
 
@@ -140,7 +157,7 @@ export function openItemLibrary(o) {
       <input type="search" data-iq placeholder="Search by name or kind" aria-label="Search items">
       <select data-icat aria-label="Kind of item">${CATS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
       <select data-irar aria-label="Rarity">${RARS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
-      <select data-iwt aria-label="Kind of weapon">${WTYPES.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
+      <select data-iwt aria-label="Type"><option value="">Any type</option>${TYPE_GROUPS.map(([g, l]) => `<optgroup label="${g}">${l.map(([v, n]) => `<option value="${v}">${n}</option>`).join("")}</optgroup>`).join("")}</select>
     </div>
     ${dm ? `<label class="cf itarget"><span>Add to</span><select data-target aria-label="Add to which inventory">${targets().map((t) => `<option value="${esc(t.id)}" ${t.id === target ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select></label>`
       : `<p class="hint">Adds to this character's equipment. Weapons, shields and foci go under Weapons and attacks too.</p>`}
