@@ -80,6 +80,19 @@
         <p class="err" id="joinErr" role="alert"></p>
       </form>
     </div>
+
+    <div class="card">
+      <h2>Guild vs Ghosts</h2>
+      <p class="hint" style="margin:0 0 .8rem">The war game. Enter the battle code to play Guild or Ghosts, or to watch. DMs start battles from their home page.</p>
+      <form id="gngForm">
+        <div class="field">
+          <label for="gngCode">Battle code</label>
+          <input id="gngCode" type="text" autocapitalize="characters" autocomplete="off" maxlength="8">
+        </div>
+        <button class="btn primary" type="submit">Open battle</button>
+        <p class="err" id="gngErr" role="alert"></p>
+      </form>
+    </div>
   </section>
 </main>
 
@@ -143,6 +156,19 @@ $("#dmForm").addEventListener("submit", async (e) => {
     location.href = "dm.html";
   } catch (err) {
     $("#dmErr").textContent = err.message;
+  }
+});
+
+/* ----- Guild vs Ghosts ----- */
+$("#gngForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("#gngErr").textContent = "";
+  const code = $("#gngCode").value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  try {
+    await call(`gng/${code}`);
+    location.href = `gng.html?code=${encodeURIComponent(code)}`;
+  } catch (err) {
+    $("#gngErr").textContent = err.message;
   }
 });
 

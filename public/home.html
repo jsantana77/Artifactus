@@ -50,6 +50,7 @@
     <button type="button" data-tab="chars" aria-pressed="true">My characters</button>
     <button type="button" data-tab="play" aria-pressed="false">Campaigns I play</button>
     <button type="button" data-tab="run" aria-pressed="false">Campaigns I run</button>
+    <button type="button" data-tab="gng" aria-pressed="false">Guild vs Ghosts</button>
   </nav>
 
   <section id="tabChars">
@@ -98,6 +99,25 @@
       </form>
       <p class="err" id="claimErr" role="alert"></p>
     </details>
+  </section>
+  <section id="tabGng" hidden>
+    <div class="card">
+      <h2>New Guild vs Ghosts battle</h2>
+      <p class="hint" style="margin:0 0 .6rem">A standalone war game: two armies of melee, archer and mage squads on a hex map. You referee; the Guild and Ghosts players join with the battle code on their own devices, or the computer plays an army.</p>
+      <form id="newGng" class="row">
+        <input id="newGngName" type="text" maxlength="80" placeholder="Battle name" aria-label="Battle name" style="flex:1 1 14rem">
+        <button class="btn primary" type="submit">Create battle</button>
+      </form>
+      <p class="err" id="newGngErr" role="alert"></p>
+    </div>
+    <div class="card">
+      <h2>Join a battle</h2>
+      <form id="joinGng" class="row">
+        <input id="joinGngCode" type="text" autocapitalize="characters" autocomplete="off" maxlength="8" placeholder="Battle code" aria-label="Battle code" style="flex:1 1 9rem">
+        <button class="btn" type="submit">Open battle</button>
+      </form>
+    </div>
+    <ul id="gngList" class="campgrid"></ul>
   </section>
 </main>
 

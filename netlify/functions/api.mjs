@@ -58,6 +58,18 @@
 //   DELETE /api/join/CODE/PID             DM unlinks a character from the table
 //   POST   /api/buy/CODE          a player asks to buy from an open shop  { id, shop, item, qty } -> { key }
 //   DELETE /api/buy/CODE/KEY      the DM answered it, or the player cancels it
+//   GNG (Guild vs Ghosts) battles, a standalone war game. Anyone with the code can watch; the DM (owner account) and the
+//   two seated players can save. Seats are claimed with a name and get a seat token (header x-seat).
+//   POST   /api/gng                       DM account creates a battle  { name } -> { code }
+//   GET    /api/gnglist                   the account's battles
+//   GET    /api/gng/CODE?since=VER        the battle (or { same: true } when nothing changed)
+//   PUT    /api/gng/CODE                  save it (compare-and-set on ver)   { ver, state }
+//   PUT    /api/gng/CODE/name             DM renames it                      { name }
+//   DELETE /api/gng/CODE                  DM deletes it
+//   POST   /api/gng/CODE/seat             claim an army                      { side: 0|1, name } -> { token }
+//   DELETE /api/gng/CODE/seat?side=N      leave a seat (the player) or free it (the DM)
+//   POST   /api/gng/CODE/ai               the computer plays an army         { side, on }  (DM, or the other army's player)
+//   GET|PUT /api/gngformats               the DM account's saved setup formats  { formats }
 // A DM proves who they are with either the table PIN or "acct:<token>" in the x-pin header; the token only
 // works for tables the account owns. Player requests for a locked character carry the header x-player.
 import { raceById } from "../../public/races.js";
@@ -589,6 +601,120 @@ function fileResponse(req, r, fallbackType) {
   });
 }
 
+
+/* ----- GNG (Guild vs Ghosts) battles ----- */
+const GNG_MAX = 400000;
+const gngKey = (c) => `gng/${c}`;
+const seatView = (seats) => [0, 1].map((i) => (seats?.[i] ? { name: seats[i].name, ai: !!seats[i].ai } : null));
+async function gngRoute(req, url, store, route, code, sub) {
+  const body = req.method === "POST" || req.method === "PUT" ? await req.json().catch(() => ({})) : {};
+  const acc = req.headers.get("x-acct") ? await acctFromToken(store, req.headers.get("x-acct")) : null;
+  if (route === "gnglist") {
+    if (!acc) return fail(401, "Please sign in again.");
+    const out = [];
+    for (const g of acc.gng || []) {
+      const d = await store.get(gngKey(g.code), { type: "json" });
+      if (d) out.push({ code: g.code, name: d.name, created: d.created, updated: d.updated || d.created, phase: d.state?.phase || "setup", round: d.state?.turn?.round || 0, tier: d.state?.tier || 1, seats: seatView(d.seats) });
+    }
+    return reply(out.sort((a, b) => b.updated - a.updated));
+  }
+  if (route === "gngformats") {
+    if (!acc) return fail(401, "Please sign in again.");
+    const k = `gngfmt/${acc.id}`;
+    if (req.method === "GET") return reply((await store.get(k, { type: "json" })) || { 1: {}, 2: {}, 3: {} });
+    if (req.method === "PUT") {
+      const f = body.formats && typeof body.formats === "object" ? body.formats : {};
+      if (JSON.stringify(f).length > 300000) return fail(413, "Too many formats to save.");
+      await store.setJSON(k, f);
+      return reply({ ok: true });
+    }
+    return fail(405, "Not allowed.");
+  }
+  // route === "gng"
+  if (!code) {
+    if (req.method !== "POST") return fail(404, "Not found.");
+    if (!acc) return fail(401, "Sign in to start a battle.");
+    let c = "";
+    for (let i = 0; i < 8; i++) { const t = makeCode(); if (!(await store.get(gngKey(t)))) { c = t; break; } }
+    if (!c) return fail(500, "Could not make a battle code. Try again.");
+    const now = Date.now();
+    await store.setJSON(gngKey(c), { owner: acc.id, name: str(body.name, 80).trim() || "Guild vs Ghosts", ver: 0, state: null, seats: [null, null], created: now, updated: now });
+    acc.gng = [...(acc.gng || []).filter((g) => g.code !== c), { code: c, created: now }].slice(-100);
+    await store.setJSON(acctKey(acc.id), acc);
+    return reply({ code: c });
+  }
+  const d = await store.get(gngKey(code), { type: "json" });
+  if (!d) return fail(404, "No battle with that code.");
+  d.seats ||= [null, null];
+  const isOwner = !!acc && acc.id === d.owner;
+  const tok = req.headers.get("x-seat") || "";
+  const th = tok ? await hash(tok) : "";
+  const mySeat = th ? [0, 1].find((i) => d.seats[i] && !d.seats[i].ai && d.seats[i].h === th) ?? -1 : -1;
+  const you = isOwner ? "dm" : mySeat >= 0 ? `p${mySeat}` : "";
+  const save = async () => { d.updated = Date.now(); await store.setJSON(gngKey(code), d); };
+  const view = () => ({ ver: d.ver, state: d.state, name: d.name, seats: seatView(d.seats), you, mySeat });
+
+  if (!sub && req.method === "GET") {
+    const since = url.searchParams.get("since");
+    if (since !== null && Number(since) === d.ver) return reply({ same: true, ver: d.ver, you, mySeat, seats: seatView(d.seats) });
+    return reply(view());
+  }
+  if (!sub && req.method === "PUT") {
+    if (!you) return fail(403, "Only the DM and the two players can change this battle.");
+    if (Number(body.ver) !== d.ver) return reply({ error: "The battle changed on another device.", ...view() }, 409);
+    if (!body.state || typeof body.state !== "object" || Array.isArray(body.state)) return fail(400, "Missing battle.");
+    if (JSON.stringify(body.state).length > GNG_MAX) return fail(413, "This battle is too big to save.");
+    d.state = body.state; d.ver += 1;
+    await save();
+    return reply({ ver: d.ver });
+  }
+  if (!sub && req.method === "DELETE") {
+    if (!isOwner) return fail(403, "Only the DM can delete this battle.");
+    await store.delete(gngKey(code));
+    acc.gng = (acc.gng || []).filter((g) => g.code !== code);
+    await store.setJSON(acctKey(acc.id), acc);
+    return reply({ ok: true });
+  }
+  if (sub === "name" && req.method === "PUT") {
+    if (!isOwner) return fail(403, "Only the DM can rename this battle.");
+    d.name = str(body.name, 80).trim() || d.name;
+    await save();
+    return reply({ ok: true, name: d.name });
+  }
+  if (sub === "seat") {
+    if (req.method === "POST") {
+      const side = body.side === 0 || body.side === 1 ? body.side : -1;
+      if (side < 0) return fail(400, "Choose Guild or Ghosts.");
+      const cur = d.seats[side];
+      if (cur?.ai) return fail(409, "The computer is playing that army.");
+      if (cur && mySeat !== side) return fail(409, "Someone is already playing that army.");
+      if (mySeat >= 0 && mySeat !== side) return fail(409, "You're already playing the other army.");
+      const t = randomHex(16);
+      d.seats[side] = { name: str(body.name, 24).trim() || (side ? "Ghosts player" : "Guild player"), h: await hash(t) };
+      await save();
+      return reply({ token: t, side, seats: seatView(d.seats) });
+    }
+    if (req.method === "DELETE") {
+      const side = Number(url.searchParams.get("side"));
+      if (side !== 0 && side !== 1) return fail(400, "Which army?");
+      if (!isOwner && mySeat !== side) return fail(403, "Only the DM or that army's player can do that.");
+      d.seats[side] = null;
+      await save();
+      return reply({ ok: true, seats: seatView(d.seats) });
+    }
+  }
+  if (sub === "ai" && req.method === "POST") {
+    const side = body.side === 0 || body.side === 1 ? body.side : -1;
+    if (side < 0) return fail(400, "Which army?");
+    if (!isOwner && mySeat !== 1 - side) return fail(403, "Only the DM or the other army's player can do that.");
+    if (body.on && d.seats[side] && !d.seats[side].ai) return fail(409, "A player already has that army.");
+    d.seats[side] = body.on ? { ai: true, name: "Computer" } : null;
+    await save();
+    return reply({ ok: true, seats: seatView(d.seats) });
+  }
+  return fail(404, "Not found.");
+}
+
 export default async (req) => {
   const store = getStore({ name: "dm-tables", consistency: "strong" });
   const url = new URL(req.url);
@@ -596,6 +722,8 @@ export default async (req) => {
   const room = (rawRoom || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
   try {
+    if (route === "gng" || route === "gnglist" || route === "gngformats") return await gngRoute(req, url, store, route, room, rawId);
+
     if (route === "table" && req.method === "POST") {
       const { pin } = await req.json().catch(() => ({}));
       if (typeof pin !== "string" || pin.length < 4 || pin.length > 32) {

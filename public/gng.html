@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guild vs Ghosts · DM Table</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f3efe6,#12110d);--card:light-dark(#fffdf8,#1c1a15);--ink:light-dark(#1f1b14,#ece5d6);--mute:light-dark(#6b6354,#a39b89);--line:light-dark(#dcd3c1,#332e25);--acc:#c3922f;--gu:#d4a23a;--gh:#8fa6e8;--bad:light-dark(#a3261f,#ef7d6d);--ok:light-dark(#2f7a3b,#7fcf8a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Cinzel","Trajan Pro",Georgia,"Times New Roman",serif;letter-spacing:.03em;margin:0;line-height:1.1}
+button,select,input{font:inherit;font-size:16px}
+button{min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-weight:600;cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:#1b1306}
+button.on{outline:2px solid var(--acc);outline-offset:-2px}
+button:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+select,input[type=number],input[type=text]{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);padding:6px 10px}
+input[type=number]{width:84px}input[type=text]{flex:1;min-width:150px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+.top{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;padding:14px 18px;background:#1d1912;color:#f0e4c8;border-bottom:3px solid var(--acc)}
+.brand h1{font-size:24px}.brand h1 span{color:var(--acc);font-size:.7em}
+.brand p{margin:2px 0 0;color:#bfb293;font-size:13px}
+.tb{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-left:auto}
+.tb button{background:#2c261b;color:#f0e4c8;border-color:#4a4030}.tb button.pri{background:var(--acc);color:#1b1306;border-color:var(--acc)}
+.tb select{background:#2c261b;color:#f0e4c8;border-color:#4a4030}
+.pill{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:4px 12px;border-radius:99px;background:#2c261b;border:1px solid #4a4030;font-size:14px;font-weight:600}
+.pill.turn{border-color:var(--ac);color:var(--ac)}
+
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) 390px;gap:16px;padding:16px;align-items:start}
+@media (max-width:980px){.wrap{grid-template-columns:1fr}}
+.boardwrap{overflow:auto;border-radius:14px;background:#231e15;border:1px solid #3a3226;padding:8px;max-height:calc(100vh - 120px)}
+#board{display:block}
+#board.paint{touch-action:none;cursor:crosshair}
+.hx{cursor:pointer}
+.hb{fill:#2e2819;stroke:rgba(255,235,190,.10);stroke-width:1}
+.z0 .hb{fill:#4a3a1b}.z1 .hb{fill:#2c3350}
+.tr,.ev{pointer-events:none}
+.evn{font:700 12px ui-sans-serif,system-ui,sans-serif;fill:rgba(255,236,190,.75);text-anchor:middle;pointer-events:none}
+.mk{fill:none;pointer-events:none}
+.reach .mk{fill:rgba(127,207,138,.25);stroke:rgba(127,207,138,.85);stroke-width:2}
+.aim .mk{stroke:rgba(239,125,109,.55);stroke-width:1.5}
+.tgt .mk{stroke:#ef6d5d;stroke-width:3.5}
+.tok text{font-family:ui-sans-serif,system-ui,sans-serif;fill:#16120a;text-anchor:middle;pointer-events:none}
+.tok .n{font-size:13px;font-weight:800}.tok .l{font-size:7.5px;font-weight:700;opacity:.8}
+.tok .fl{font-size:9px;fill:#fff}
+.tok.done circle.body{opacity:.55}
+.selring{fill:none;stroke:#fff;stroke-width:2.5}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;color:var(--mute);font-size:13px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{display:inline-block;width:16px;height:16px;border-radius:4px;border:1px solid #4b4130}
+
+aside{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.tabs{display:flex;border-bottom:1px solid var(--line);overflow-x:auto}
+.tabs button{border:0;border-radius:0;flex:1;background:none;font-size:14px;padding:8px 10px;border-bottom:3px solid transparent}
+.tabs button[aria-selected=true]{border-bottom-color:var(--acc)}
+.pane{padding:14px 16px;display:grid;gap:12px}
+.pane h2{font-size:19px}.pane h3{font-size:15px;margin-top:4px}
+.muted{color:var(--mute);font-size:14px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.box{border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:grid;gap:8px}
+.box.warn{border-color:var(--bad)}
+.ranks{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.ranks div{border-radius:8px;padding:6px 8px;background:color-mix(in srgb,var(--line) 45%,transparent);font-size:13px}
+.ranks b{display:block;font-size:18px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font-size:12px;font-weight:700;padding:3px 8px;border-radius:99px;border:1px solid var(--line)}
+.chip.g{border-color:var(--ok);color:var(--ok)}.chip.r{border-color:var(--bad);color:var(--bad)}
+.ab{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;border-top:1px dashed var(--line);padding-top:8px}
+.ab small{display:block;color:var(--mute);font-size:12.5px}
+.sqrow{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--line)}
+.sqrow .nums{display:flex;gap:6px;flex-wrap:wrap}
+.sqrow label{font-size:12px;color:var(--mute);display:grid}
+.dot{width:12px;height:12px;border-radius:50%}
+.mor{display:grid;gap:6px}
+.track{display:grid;grid-template-columns:70px repeat(3,1fr) 16px 1.2fr;gap:5px;align-items:center;font-size:13px}
+.bay{height:38px;border-radius:8px;border:1px solid var(--line);display:grid;place-items:center;font-weight:800;font-size:16px}
+.bay.pool{border-width:2px}.pos .bay.pool{border-color:var(--ok);color:var(--ok)}.neg .bay.pool{border-color:var(--bad);color:var(--bad)}
+.log{display:grid;gap:4px;font-size:13.5px;max-height:420px;overflow:auto}
+.log p{margin:0;padding:5px 8px;border-left:3px solid var(--line);background:color-mix(in srgb,var(--line) 25%,transparent);border-radius:0 6px 6px 0}
+.log p.a0{border-color:var(--gu)}.log p.a1{border-color:var(--gh)}
+.set{display:grid;gap:4px}.set label{font-weight:600;font-size:14px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.grid2 label{font-size:13px;color:var(--mute);display:grid;gap:3px}
+.banner{border-radius:12px;padding:10px 12px;background:color-mix(in srgb,var(--acc) 18%,transparent);border:1px solid var(--acc);display:grid;gap:8px}
+.fpick{display:flex;gap:8px;flex-wrap:wrap}
+.fpick label{display:flex;gap:6px;align-items:center;min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:10px}
+.fpick input{width:18px;height:18px;accent-color:var(--acc)}
+.brush{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:6px}
+.brush button{font-size:14px;padding:6px 8px}
+.homelink{color:#e7c77d;text-decoration:none;font-weight:600}.homelink:hover{text-decoration:underline}
+#netStatus{margin-left:10px;color:#f0b9a8}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:60;background:#1d1912;color:#f0e4c8;border:1px solid var(--acc);border-radius:12px;padding:10px 16px;max-width:90vw;box-shadow:0 10px 30px rgba(0,0,0,.4)}
+fieldset.rulesfs{border:0;padding:0;margin:0;display:grid;gap:12px;min-width:0}
+.narr[hidden],.toast[hidden]{display:none}
+.narr{margin-bottom:10px;padding:10px 14px;border-radius:12px;background:#1d1912;color:#f0e4c8;border:1px solid var(--acc);font-size:15px;display:grid;gap:2px}
+.narr small{color:var(--acc);font-weight:700;letter-spacing:.04em;text-transform:uppercase;font-size:12px}
+.ov{position:fixed;inset:0;z-index:50;background:rgba(10,8,5,.55);display:grid;place-items:center;padding:16px}
+.dlg{background:var(--card);color:var(--ink);border:2px solid var(--acc);border-radius:16px;max-width:460px;width:100%;padding:18px 20px;display:grid;gap:12px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.dlg h2{font-size:20px}
+.cmp{border-radius:12px;padding:10px 12px;display:grid;gap:6px;border:1px solid var(--ok);background:color-mix(in srgb,var(--ok) 10%,transparent)}
+.cmp.bad{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,transparent)}
+.cmp b{font-size:15px}.cmp span{font-size:14px}
+.sw{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+</style>
+</head>
+<body>
+<header class="top">
+ <div class="brand"><h1>Guild <span>vs</span> Ghosts</h1><p><a class="homelink" href="home.html">← DM Table</a> <span id="netStatus" role="status" hidden></span></p></div>
+ <div class="tb" id="tb"></div>
+</header>
+<div class="wrap">
+ <div>
+  <div id="narr" class="narr" role="status" aria-live="polite" hidden></div>
+  <div class="boardwrap"><svg id="board" role="grid" aria-label="Battle map"></svg></div>
+  <div class="legend">
+   <span><i style="background:linear-gradient(160deg,#f0c463,#b98422)"></i>Guild</span>
+   <span><i style="background:linear-gradient(160deg,#c4d1ff,#6f84c9)"></i>Ghosts</span>
+   <span><i style="background:#4a3a1b"></i>Guild setup</span><span><i style="background:#2c3350"></i>Ghosts setup</span>
+   <span><i style="background-image:repeating-linear-gradient(45deg,rgba(150,120,70,.9) 0 3px,#2e2819 3px 8px)"></i>Rough</span>
+   <span><i style="background:#2e2819;background-image:radial-gradient(rgba(170,120,70,.9) 1.5px,transparent 1.6px);background-size:6px 6px"></i>Soil (mud after 2 rounds of rain)</span>
+   <span><i style="background:#5a5040;color:#f0e4c8;font:700 11px sans-serif;display:inline-grid;place-items:center">2</i>Elevation (▲ on a squad)</span>
+   <span><i style="box-shadow:inset 0 0 0 2px rgba(127,207,138,.8)"></i>Can move</span>
+   <span><i style="box-shadow:inset 0 0 0 2px #ef6d5d"></i>Can target</span>
+   <span>Bar: <b style="color:#c0493d">melee</b> · <b style="color:#5c9a57">archers</b> · <b style="color:#9a74d6">mages</b></span>
+  </div>
+ </div>
+ <aside id="side"></aside>
+</div>
+<div id="ov"></div>
+<div class="toast" id="toast" role="status" hidden></div>
+<script src="gng.js"></script>
+
+</body>
+</html>

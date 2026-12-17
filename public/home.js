@@ -40,6 +40,8 @@ function setTab(t) {
   $("#tabChars").hidden = t !== "chars";
   $("#tabPlay").hidden = t !== "play";
   $("#tabRun").hidden = t !== "run";
+  $("#tabGng").hidden = t !== "gng";
+  if (t === "gng") loadGng();
 }
 document.querySelector(".hometabs").addEventListener("click", (e) => {
   const b = e.target.closest("[data-tab]");
@@ -306,6 +308,56 @@ $("#claimForm").addEventListener("submit", async (e) => {
   } catch (err) {
     $("#claimErr").textContent = err.message;
   }
+});
+
+/* ----- Guild vs Ghosts battles ----- */
+let gngDel = "";
+async function loadGng() {
+  const ul = $("#gngList");
+  try {
+    const list = await api("gnglist");
+    const seat = (s, n) => `${n}: ${s ? esc(s.ai ? "Computer" : s.name) : "open"}`;
+    const stat = (g) => g.phase === "battle" ? `Round ${g.round}` : g.phase === "over" ? "Finished" : "Setting up";
+    ul.innerHTML = list.length ? list.map((g) => `
+      <li class="campcard" data-code="${esc(g.code)}">
+        <div class="camptop"><h3>${esc(g.name)}</h3><code title="Battle code players type">${esc(g.code)}</code></div>
+        <p class="hint" style="margin:0">Tier ${g.tier} · ${stat(g)} · ${seat(g.seats[0], "Guild")} · ${seat(g.seats[1], "Ghosts")}</p>
+        <div class="campact">
+          <a class="btn primary" style="text-decoration:none" href="gng.html?code=${encodeURIComponent(g.code)}">Open</a>
+          <button class="btn small" type="button" data-gact="link">Copy player link</button>
+          <button class="btn small ghost danger" type="button" data-gact="delete">${gngDel === g.code ? "Tap again to delete" : "Delete"}</button>
+        </div>
+      </li>`).join("") : '<li class="empty">No battles yet. Create one above.</li>';
+  } catch (err) {
+    ul.innerHTML = `<li class="empty">Could not load your battles: ${esc(err.message)}</li>`;
+  }
+}
+$("#gngList").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-gact]"); if (!b) return;
+  const code = b.closest("[data-code]").dataset.code;
+  if (b.dataset.gact === "link") {
+    const url = `${location.origin}/gng.html?code=${code}`;
+    try { await navigator.clipboard.writeText(url); toast("Player link copied."); } catch { toast(url); }
+  }
+  if (b.dataset.gact === "delete") {
+    if (gngDel !== code) { gngDel = code; loadGng(); return; }
+    gngDel = "";
+    try { await api(`gng/${code}`, { method: "DELETE" }); toast("Battle deleted."); } catch (err) { toast(err.message); }
+    loadGng();
+  }
+});
+$("#newGng").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("#newGngErr").textContent = "";
+  try {
+    const r = await api("gng", { method: "POST", body: { name: $("#newGngName").value } });
+    location.href = `gng.html?code=${encodeURIComponent(r.code)}`;
+  } catch (err) { $("#newGngErr").textContent = err.message; }
+});
+$("#joinGng").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const code = $("#joinGngCode").value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (code) location.href = `gng.html?code=${encodeURIComponent(code)}`;
 });
 
 $("#pwBtn").onclick = passwordDialog;
