@@ -222,8 +222,8 @@ function passwordDialog() {
 /* ----- joining ----- */
 async function requestJoin(code, charId) {
   try {
-    await api("account/join", { method: "POST", body: { code, charId } });
-    toast("Request sent. Your DM will see it when they next have the table open.");
+    const r = await api("account/join", { method: "POST", body: { code, charId } });
+    toast(r?.closed ? "Request sent. This campaign isn't taking new players right now, so it waits for your DM to decide." : "Request sent. Your DM will see it when they next have the table open.");
     await load();
     setTab("play");
     return true;

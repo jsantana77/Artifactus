@@ -138,7 +138,8 @@ function brief(x, made) {
 }
 
 /* ---------- the dialog ----------
-   o: { doc, room, who: "dm" | "char",
+   o: { doc, room, who: "dm" | "char", pin (the DM's, to take items out of the homebrew library),
+        room: a campaign's code: its DM's homebrew library is a tab (players pick from it in Session 0),
         targets: () => [{ id, name, kind }]   (the DM's inventory columns; kind "npc" / "enemy" can have things equipped),
         target: the column to start on,
         onAdd(item, { target, use, pay }) -> what to say (or throws an Error to show),
@@ -155,7 +156,7 @@ export function openItemLibrary(o) {
   const npcTarget = () => ["npc", "enemy"].includes(kindOf(target));
 
   dlg.innerHTML = `<div class="monhead"><h2>Item library</h2><button type="button" class="btn small" data-close>Close</button></div>
-    ${dm ? `<div class="seg" role="group" aria-label="Library"><button type="button" data-tab="srd" aria-pressed="true">Item compendium (SRD 5.1)</button><button type="button" data-tab="mine" aria-pressed="false">From your campaigns</button></div>` : ""}
+    ${dm || o.room ? `<div class="seg" role="group" aria-label="Library"><button type="button" data-tab="srd" aria-pressed="true">Item compendium (SRD 5.1)</button>${dm ? '<button type="button" data-tab="mine" aria-pressed="false">From your campaigns</button>' : ""}${o.room ? `<button type="button" data-tab="hb" aria-pressed="false">${dm ? "Homebrew library" : "Your DM's homebrew"}</button>` : ""}</div>` : ""}
     <div class="monfilters">
       <input type="search" data-iq placeholder="Search by name or kind" aria-label="Search items">
       <select data-icat aria-label="Kind of item">${CATS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
@@ -175,7 +176,13 @@ export function openItemLibrary(o) {
       const d = await loadItems();
       all = d.items;
       if (tab === "srd") { list = all.map((e) => ({ e, from: "" })); credit = d.credit; note = ""; }
-      else {
+      else if (tab === "hb") {   // items players made that the DM approved, and anything the DM put there
+        credit = "";
+        const r = await call(`hblib/${o.room}`);
+        list = (r.items || []).map((x) => ({ e: x, from: [x.by ? `made by ${x.by}` : "", x.from].filter(Boolean).join(", "), own: true, hb: true }));
+        note = list.length ? "" : !r.account ? "Only campaigns on a DM account have a homebrew library."
+          : dm ? "Nothing here yet. Approving a player's homebrew weapon, shield or focus adds it, and so does “Add to the homebrew library” on any item." : "Your DM hasn't added any homebrew items yet.";
+      } else {
         credit = "";
         const acct = getAccount();
         if (!acct?.token) { list = []; note = "Sign in to your DM account on the home page to see the items from all your campaigns here."; }
@@ -186,7 +193,7 @@ export function openItemLibrary(o) {
         }
       }
     } catch (err) { list = []; note = err.message || "That couldn't be loaded."; }
-    $("[data-icat]").hidden = tab !== "srd";   // (items from campaigns don't say what kind they are)
+    $("[data-icat]").hidden = tab !== "srd";   // (items from campaigns and homebrew don't say what kind they are)
     draw();
   }
   const keyOf = (i) => `k${i}`;
@@ -211,6 +218,7 @@ export function openItemLibrary(o) {
       const { e, from, own } = list[i], key = keyOf(i), needsPick = !own && !!e.pick;
       return `<li data-key="${key}"><div class="monrow"><button type="button" class="monname" data-prev aria-expanded="${open === key}">${esc(e.name)}</button>
         <small>${own ? [rarityBits(e), e.gear ? esc(gearSummary(e.gear)) : "", e.price ? esc(priceText(e.price, e.coin)) : "", esc(from)].filter(Boolean).join(" · ") : brief(e, e.gear ? itemFromEntry(e, {}, all) : null)}</small>
+        ${dm && list[i].hb ? '<button type="button" class="btn small ghost danger" data-hbdel title="Take it out of the homebrew library">Remove</button>' : ""}
         <button type="button" class="btn small ${needsPick ? "" : "primary"}" data-add>${needsPick ? "Choose…" : o.pick ? "Pick" : "Add"}</button></div>
         ${open === key ? previewHTML(list[i]) : ""}</li>`;
     }).join("");
@@ -268,6 +276,11 @@ export function openItemLibrary(o) {
     const key = li.dataset.key, h = hitAt(key);
     if (!h) return;
     if (e.target.closest("[data-prev]")) { open = open === key ? "" : key; draw(); return; }
+    if (e.target.closest("[data-hbdel]")) {
+      if (!confirm(`Take ${h.e.name} out of the homebrew library? Copies already given out stay.`)) return;
+      call(`hblib/${o.room}/${h.e.id}`, { method: "DELETE", pin: o.pin }).then(load).catch((err) => { $("[data-inote]").textContent = err.message; });
+      return;
+    }
     if (e.target.closest("[data-addfull]")) { add(li, true); return; }
     if (e.target.closest("[data-add]")) {
       if (!h.own && h.e.pick) { open = key; draw(); dlg.querySelector(`[data-key="${key}"] [data-pick]`)?.focus(); return; }   // (choose the weapon or armor first)

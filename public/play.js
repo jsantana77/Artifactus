@@ -1,4 +1,4 @@
-import { itemMetaHTML, priceOf, priceText, coinsText, coinsCp, COIN_CP, noteHTML, overCap, addOwnItem, ITEMS_MAX, payCoins } from "./npcgear.js";
+import { itemMetaHTML, priceOf, priceText, coinsText, coinsCp, COIN_CP, noteHTML, overCap, addOwnItem, ITEMS_MAX, payCoins, powersHTML } from "./npcgear.js";
 import { openItemLibrary } from "./itemlib.js";
 import { openActionDialog } from "./actions.js";
 import { openPanoOverlay } from "./panoview.js";
@@ -251,14 +251,17 @@ function mapMsg(text, ms = 4500) {
   if (text && ms) mapMsgTimer = setTimeout(() => { $("#mapMsg").textContent = ""; }, ms);
 }
 
-/* May this player ask to move right now? Their turn in combat, or free explore out of combat. */
+/* May this player move right now? In combat, on their turn. Out of combat, any time: with Free explore on the move goes straight
+   through; with it off, the DM approves it. */
 function moveState() {
   if (!me) return { ok: false, why: "Log in to move your character." };
   if (!(st.mapOn && st.mapRev)) return { ok: false, why: "" };
   const I = st.init;
   if (I.on) return I.turnId === me ? { ok: true } : { ok: false, why: "You can move on your turn." };
-  return st.freeExplore ? { ok: true } : { ok: false, why: "Free explore is off. Ask your DM." };
+  return { ok: true };
 }
+const freeMove = () => !!st?.freeExplore && !st?.init?.on;   // (no one needs to approve it)
+const sentText = () => (freeMove() ? "Moving…" : "Sent. Waiting for your DM to approve.");
 
 function refreshOverlays() {
   const now = Date.now();
@@ -266,7 +269,7 @@ function refreshOverlays() {
   const mine = st?.ents.find((e) => e.id === me);
   const color = pingColor(me || "x");
   const moves = [];
-  if (pendingMove) moves.push({ x: pendingMove.x, y: pendingMove.y, fromX: mine?.x, fromY: mine?.y, color, label: "Waiting for your DM…", path: pendingMove.path || null });
+  if (pendingMove) moves.push({ x: pendingMove.x, y: pendingMove.y, fromX: mine?.x, fromY: mine?.y, color, label: freeMove() ? "Moving…" : "Waiting for your DM…", path: pendingMove.path || null });
   else if (moveSel) moves.push({ x: moveSel.x, y: moveSel.y, fromX: mine?.x, fromY: mine?.y, color, label: "Move here?" });
   mv.setOverlays({ pings: pings.map(({ expires, ...p }) => p), moves });
 }
@@ -429,7 +432,7 @@ $("#moveSend").onclick = async () => {
       mapMode = null;
       stopRoute();
       mv.setTapMode(null);
-      mapMsg("Sent. Waiting for your DM to approve.", 6000);
+      mapMsg(sentText(), 6000);
     } catch (err) {
       if (err.status === 401) { logout("Your login changed, so please sign in again."); return; }
       mapMsg(err.message);
@@ -446,7 +449,7 @@ $("#moveSend").onclick = async () => {
     moveSel = null;
     mapMode = null;
     mv.setTapMode(null);
-    mapMsg("Sent. Waiting for your DM to approve.", 6000);
+    mapMsg(sentText(), 6000);
   } catch (err) {
     if (err.status === 401) { logout("Your login changed, so please sign in again."); return; }
     mapMsg(err.message);
@@ -458,7 +461,7 @@ $("#moveSend").onclick = async () => {
 function checkMoveAnswer() {
   const res = st.moveResults?.[me];
   if (pendingMove && res && res.req === pendingMove.t) {
-    mapMsg(res.ok ? "Your DM approved the move." : "Your DM denied the move.", 6000);
+    mapMsg(res.ok ? (freeMove() ? "Moved." : "Your DM approved the move.") : "Your DM denied the move.", 6000);
     pendingMove = null;
   }
   if (pendingMove && Date.now() - pendingMove.sent > 10 * 60 * 1000) pendingMove = null;
@@ -511,7 +514,7 @@ function itemList(items) {
   if (!items || !items.length) return '<p class="empty">Nothing here yet.</p>';
   return `<ul class="pitems">${items.map((it) => {
     const meta = itemMetaHTML(it);
-    return `<li><span><b>${esc(it.name)}</b>${meta ? `<span class="imeta">${meta}</span>` : ""}${it.held ? '<small class="iheldtag">Waiting for your DM to allow it</small>' : ""}${noteHTML(it.note)}</span><span>×${it.qty}</span></li>`;
+    return `<li><span><b>${esc(it.name)}</b>${meta ? `<span class="imeta">${meta}</span>` : ""}${it.held ? '<small class="iheldtag">Waiting for your DM to allow it</small>' : ""}${noteHTML(it.note)}${powersHTML(it)}</span><span>×${it.qty}</span></li>`;
   }).join("")}</ul>`;
 }
 
@@ -606,6 +609,7 @@ const hpOpts = {
   },
 };
 
+const myName = () => st?.ents?.find((e) => e.id === me)?.name || "";
 function bindStore() {
   if (!me) {
     store = null; storePid = ""; charUI = null;
@@ -620,10 +624,12 @@ function bindStore() {
   store.subscribe(() => { if (store.status === "auth") logout("Your login changed, so please sign in again."); else { queueMicrotask(syncMyGear); queueMicrotask(syncOA); } });   // (gear the DM gave follows once the sheet is loaded)
   for (const [sel, mount, opts] of [
     ["#charBody", mountChar, { hp: hpOpts, onRoll: sheetRoll, onUse: (a) => useAction("attack", a), rules: () => st?.rules || {},
-      stage: () => (st ? (st.stage === "s0" ? "s0" : "live") : ""), pickItem: pickRequestItem,
+      stage: () => (st ? (st.stage === "s0" ? "s0" : "live") : ""), pickItem: pickRequestItem, name: myName,
+      portrait: { async load() { const r = await fetch(`/api/portrait/${room}/${me}`, { cache: "no-store" }); return r.ok ? r.blob() : null; },
+        save: (blob) => call(`portrait/${room}/${me}`, { method: "PUT", body: blob, ...auth() }), remove: () => call(`portrait/${room}/${me}`, { method: "DELETE", ...auth() }) },
       equipment: { status: () => ({ campaign: "this campaign", s0: st?.stage === "s0" }), openLibrary: openGearLibrary } }],
     ["#spellBody", mountBook, { canEdit: true, library, onCast: (sp) => useAction("spell", sp) }],
-    ["#noteBody", mountNotes, { canEdit: true }],
+    ["#noteBody", mountNotes, { canEdit: true, name: myName }],
   ]) {
     const host = $(sel);
     host.innerHTML = "";
@@ -956,7 +962,7 @@ const schedule = () => { clearTimeout(timer); timer = setTimeout(poll, 2000); };
 /* Session 0: picking gear from the item library (it stays on the sheet until the DM starts Session 1), and attaching an item to a request. */
 function openGearLibrary() {
   if (st?.stage !== "s0") { mapMsg("Session 1 has started: your DM keeps your inventory now."); return; }
-  openItemLibrary({ doc: document, who: "char",
+  openItemLibrary({ doc: document, room, who: "char",
     onAdd(item, { pay }) {
       if (!store) throw new Error("Log in as your character first.");
       const c = charOf(store.view), cost = (Number(item.price) || 0) * item.qty;
@@ -974,7 +980,7 @@ function openGearLibrary() {
     } });
 }
 function pickRequestItem(onPick) {
-  openItemLibrary({ doc: document, who: "char", pick: true, onAdd(item) { onPick(item); return `${item.name} attached.`; } });
+  openItemLibrary({ doc: document, room, who: "char", pick: true, onAdd(item) { onPick(item); return `${item.name} attached.`; } });
 }
 
 /* ---------- the Party tab: everyone's character at a glance (what a party would know about each other) ---------- */
@@ -1004,6 +1010,7 @@ function partyHTML(pcs) {
     const feats = (c.feats || []).map((f) => f.name).filter(Boolean);
     const saves = Object.entries(c.saves || {}).filter(([, v]) => v).map(([k]) => k.toUpperCase());
     return `<article class="pmate ${e.id === me ? "me" : ""} ${e.down ? "down" : ""}">
+      ${c.info.portrait ? `<img class="pmpic" src="/api/portrait/${room}/${e.id}?v=${encodeURIComponent(c.info.portrait)}" alt="Portrait of ${esc(e.name)}" loading="lazy">` : ""}
       <h4>${esc(e.name)}${e.id === me ? " <small>(you)</small>" : ""}${e.down ? ' <small class="downtag">down</small>' : ""}</h4>
       ${e.player || c.info.player ? `<p class="hint">Played by ${esc(e.player || c.info.player)}</p>` : ""}
       ${line ? `<p class="pline">${esc(line)}</p>` : ""}

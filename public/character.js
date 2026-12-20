@@ -31,7 +31,13 @@ const sheetHp = {
 };
 /* Equipment: the item library is here until the character is in a campaign; then the DM's Inventory tab holds what they carry. */
 let playing = { campaign: "", pending: "", s0: false };
-const charApi = mountChar($("#paneSheet"), store, { hp: sheetHp, equipment: { status: () => playing, openLibrary },
+/* The portrait lives beside the character in the player's library, so it goes with them into every campaign. */
+const portraitApi = {
+  async load() { const r = await fetch(`/api/account/portrait/${encodeURIComponent(id)}`, { headers: { "x-acct": acct.token }, cache: "no-store" }); return r.ok ? r.blob() : null; },
+  save: (blob) => call(`account/portrait/${encodeURIComponent(id)}`, { method: "PUT", body: blob, acct: acct.token }),
+  remove: () => call(`account/portrait/${encodeURIComponent(id)}`, { method: "DELETE", acct: acct.token }),
+};
+const charApi = mountChar($("#paneSheet"), store, { hp: sheetHp, equipment: { status: () => playing, openLibrary }, portrait: portraitApi, name: () => name,
   stage: () => (playing.campaign ? (playing.s0 ? "s0" : "live") : ""), pickItem: (onPick) => openItemLibrary({ doc: document, who: "char", pick: true, onAdd(item) { onPick(item); return `${item.name} attached.`; } }) });
 async function openLibrary() {
   await loadName();   // (the DM may have let them in since this page opened)
@@ -52,7 +58,7 @@ async function openLibrary() {
     } });
 }
 mountBook($("#paneSpells"), store, { canEdit: true, library });
-mountNotes($("#paneNotes"), store, { canEdit: true });
+mountNotes($("#paneNotes"), store, { canEdit: true, name: () => name });
 
 store.subscribe(() => {
   if (store.status === "auth") { clearAccount(); location.replace("/"); }

@@ -83,7 +83,8 @@ export function setupDmLayout() {
   };
 
   /* The side panel: each card folds; the whole panel can be hidden down to a slim rail. */
-  const sideFold = collapsible(side, [{ sel: ":scope > .card[id]", key: (el) => `side:${el.id}`, head: (el) => el.querySelector(":scope > .card-head"), label: (el) => txt(el, "h2") }]);
+  const SIDE_CARDS = ".scol > .card[id]:not(.outstrip)";   // (the cards sit in column boxes: see the side panel in dm.html)
+  const sideFold = collapsible(side, [{ sel: SIDE_CARDS, key: (el) => `side:${el.id}`, head: (el) => el.querySelector(":scope > .card-head"), label: (el) => txt(el, "h2") }]);
   const setMin = (min, { focus = false } = {}) => {
     setCollapsed("side:min", min);
     app.classList.toggle("side-min", min);
@@ -93,8 +94,8 @@ export function setupDmLayout() {
   setMin(isCollapsed("side:min"));
   $("#sideMin")?.addEventListener("click", () => setMin(true, { focus: true }));
   $("#sideShow")?.addEventListener("click", () => setMin(false, { focus: true }));
-  $("#sideFold")?.addEventListener("click", () => sideFold.setAll(":scope > .card[id]", true));
-  $("#sideOpen")?.addEventListener("click", () => sideFold.setAll(":scope > .card[id]", false));
+  $("#sideFold")?.addEventListener("click", () => sideFold.setAll(SIDE_CARDS, true));
+  $("#sideOpen")?.addEventListener("click", () => sideFold.setAll(SIDE_CARDS, false));
   /* a rail button opens the panel at its card (unfolding it) */
   $(".siderail")?.addEventListener("click", (e) => {
     const b = e.target.closest("[data-rail]");

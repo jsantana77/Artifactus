@@ -41,8 +41,11 @@
     <button class="btn small topx" id="popMap" type="button" title="Open the map in its own window so you can put it on a second screen">Map on 2nd screen</button>
     <select class="btn small topx" id="viewSel" aria-label="What this screen shows" title="What this screen shows. Use a different one on each device (a laptop and an iPad, say): they stay in step with each other.">
       <option value="full">Everything</option>
+      <option value="table">Table (no map)</option>
       <option value="combat">Combat screen</option>
       <option value="map">Map screen</option>
+      <option value="dice">Dice &amp; roll feed</option>
+      <option value="tokens">Tokens</option>
     </select>
     <nav class="tabs" role="tablist" aria-label="Views">
       <button role="tab" id="tabMap" aria-selected="true">Map</button>
@@ -52,10 +55,11 @@
       <button role="tab" id="tabLoc" aria-selected="false">Locations</button>
       <button role="tab" id="tabCrea" aria-selected="false">NPCs &amp; Enemies</button>
       <button role="tab" id="tabCamp" aria-selected="false">Campaign</button>
+      <button role="tab" id="tabNotes" aria-selected="false">Notes</button>
     </nav>
     <span class="grow"></span>
     <label class="check"><input type="checkbox" id="mapOn"> Map visible to players</label>
-    <label class="check" title="Out of combat, players can ask to move their characters"><input type="checkbox" id="freeExplore"> Free explore</label>
+    <label class="check" title="On: out of combat, players move their own characters without asking you. Off: they ask, and you approve each move. In combat they move only on their turn."><input type="checkbox" id="freeExplore"> Free explore</label>
     <button class="btn small" id="settingsBtn" type="button" title="Campaign settings: rules, and homebrew waiting for you">Settings</button>
     <span class="sync" id="sync" role="status">Saved</span>
     <button class="btn small ghost topx" id="leave" type="button">Leave</button>
@@ -156,6 +160,9 @@
     <section class="pane" id="paneCamp" hidden>
       <div id="campRoot" class="camproot"></div>
     </section>
+    <section class="pane" id="paneNotes" hidden>
+      <div id="dmNotesRoot" class="camproot"></div>
+    </section>
     <section class="pane" id="paneObj" hidden>
       <div class="objwrap">
         <div class="objbar">
@@ -188,75 +195,106 @@
       <button class="railbtn" type="button" data-rail="actCard" title="Actions">Acts</button>
       <button class="railbtn" type="button" data-rail="tokCard" title="Tokens">Tokens</button>
     </nav>
-    <section class="card" id="joinCard">
-      <div class="card-head"><h2>Join requests</h2><label class="check"><input type="checkbox" id="autoJoin"> Auto-accept</label></div>
-      <ul id="joinList"></ul>
-    </section>
-
-    <section class="card" id="moveCard">
-      <div class="card-head"><h2>Move requests</h2><label class="check"><input type="checkbox" id="autoApprove"> Auto-approve</label></div>
-      <ul id="moveList"></ul>
-    </section>
-
-    <section class="card" id="initCard">
-      <div class="card-head"><h2>Initiative</h2><span id="roundLbl">Not started</span>
-        <button class="btn small" id="popInit" type="button" title="Open the initiative tracker and everyone's stat blocks in their own window, for a second screen">2nd screen</button></div>
-      <div class="btnrow">
-        <button class="btn small primary" id="startBtn" type="button">Start combat</button>
-        <button class="btn small" id="prevBtn" type="button">Back</button>
-        <button class="btn small" id="nextBtn" type="button">Next turn</button>
-      </div>
-      <div class="btnrow">
-        <button class="btn small" id="sortBtn" type="button">Sort</button>
-        <button class="btn small" id="rollBtn" type="button">Roll NPCs &amp; enemies</button>
-        <button class="btn small" id="addAllBtn" type="button">Add everyone</button>
-      </div>
-      <ol id="initList"></ol>
-    </section>
-
-    <section class="card" id="tacCard" hidden>
-      <div class="card-head"><h2>Tactics</h2><span class="hint" id="tacHint">For you only</span></div>
-      <div id="tacBody"></div>
-    </section>
-
-    <section class="card" id="diceCard">
-      <div class="card-head"><h2>Dice</h2></div>
-      <div id="dice"></div>
-    </section>
-
-    <section class="card" id="feedCard">
-      <div class="card-head"><h2>Roll feed</h2><span id="feedCount"></span></div>
-      <label class="check" style="margin-bottom:.3rem"><input type="checkbox" id="feedOn"> Players can see the feed</label>
-      <label class="check" style="margin-bottom:.6rem"><input type="checkbox" id="shareDm"> Share my rolls in the feed</label>
-      <p class="hint" style="margin:0 0 .5rem">You always see every player roll.</p>
-      <ol class="feed" id="feedList"></ol>
-      <button class="btn small ghost" id="clearFeed" type="button">Clear feed</button>
-    </section>
-
-    <section class="card" id="actCard">
-      <div class="card-head"><h2>Actions</h2><span id="actCount"></span></div>
-      <label class="check" style="margin-bottom:.5rem"><input type="checkbox" id="autoApply"> Apply damage and healing automatically</label>
-      <ol class="acts" id="actList"></ol>
-    </section>
-
-    <section class="card" id="tokCard">
-      <div class="card-head"><h2>Tokens</h2><span id="tokCount"></span></div>
-      <form id="addForm" autocomplete="off">
-        <div class="seg" role="group" aria-label="Token type" id="typeSeg">
-          <button type="button" data-type="pc" aria-pressed="true">Player</button>
-          <button type="button" data-type="npc" aria-pressed="false">NPC</button>
-          <button type="button" data-type="enemy" aria-pressed="false">Enemy</button>
-          <button type="button" data-type="object" aria-pressed="false">Object</button>
+    <div class="cmdbar" id="cmdBar" hidden>
+      <div class="cmdmsg"><b id="cmdWhere">The map is on your other screen.</b> <span id="cmdHint">Move tokens there, or from the Tokens list below. This tab gives the table tools the whole width.</span></div>
+      <span class="grow"></span>
+      <button class="btn small" id="cmdShow" type="button">Show the map window</button>
+      <button class="btn small primary" id="cmdBack" type="button">Bring the map back</button>
+    </div>
+    <!-- The cards sit in columns: in the side panel the columns don't show (the cards stack in one list); with the map on another
+         screen they become the columns of the first tab. -->
+    <div class="scol" data-col="c1">
+      <section class="card" id="initCard">
+        <div class="card-head"><h2>Initiative</h2><span id="roundLbl">Not started</span>
+          <button class="btn small" id="popInit" type="button" title="Open the initiative tracker and everyone's stat blocks in their own window, for a second screen">2nd screen</button></div>
+        <div class="btnrow">
+          <button class="btn small primary" id="startBtn" type="button">Start combat</button>
+          <button class="btn small" id="prevBtn" type="button">Back</button>
+          <button class="btn small" id="nextBtn" type="button">Next turn</button>
         </div>
-        <select id="objKind" aria-label="What kind of object" hidden style="margin-bottom:.4rem"></select>
-        <div class="addrow">
-          <input id="tokName" type="text" placeholder="Name" aria-label="Token name" maxlength="40">
-          <input id="tokCount2" type="number" min="1" max="20" value="1" aria-label="How many">
+        <div class="btnrow">
+          <button class="btn small" id="sortBtn" type="button">Sort</button>
+          <button class="btn small" id="rollBtn" type="button">Roll NPCs &amp; enemies</button>
+          <button class="btn small" id="addAllBtn" type="button">Add everyone</button>
         </div>
-        <button class="btn small primary" type="submit">Add to map</button>
-      </form>
-      <ul id="tokList" style="margin-top:.7rem"></ul>
-    </section>
+        <ol id="initList"></ol>
+      </section>
+
+      <section class="card" id="tacCard" hidden>
+        <div class="card-head"><h2>Tactics</h2><span class="hint" id="tacHint">For you only</span></div>
+        <div id="tacBody"></div>
+      </section>
+    </div>
+
+    <div class="scol" data-col="c2">
+      <section class="card" id="actCard">
+        <div class="card-head"><h2>Actions</h2><span id="actCount"></span></div>
+        <label class="check" style="margin-bottom:.5rem"><input type="checkbox" id="autoApply"> Apply damage and healing automatically</label>
+        <ol class="acts" id="actList"></ol>
+      </section>
+
+      <section class="card" id="diceCard">
+        <div class="card-head"><h2>Dice</h2>
+          <button class="btn small" id="popDice" type="button" title="Open the dice and the roll feed together in their own window, for a second screen">2nd screen</button></div>
+        <div id="dice"></div>
+      </section>
+
+      <section class="card outstrip" id="dicePh" hidden>
+        <div class="card-head"><h2>Dice &amp; roll feed</h2><span data-where>In their own window</span></div>
+        <div class="btnrow"><button class="btn small" type="button" data-act="show">Show that window</button><button class="btn small" type="button" data-act="back">Bring them back here</button></div>
+      </section>
+    </div>
+
+    <div class="scol" data-col="c3">
+      <section class="card" id="joinCard">
+        <div class="card-head"><h2>Join requests</h2>
+          <button class="btn small ghost" id="closeJoins" type="button" title="Stop taking new players: this card goes away, and any requests wait in Settings, where you can open the campaign again">Close to new players</button></div>
+        <ul id="joinList"></ul>
+      </section>
+
+      <section class="card" id="moveCard" hidden>
+        <div class="card-head"><h2>Move requests</h2></div>
+        <ul id="moveList"></ul>
+      </section>
+
+      <section class="card" id="feedCard">
+        <div class="card-head"><h2>Roll feed</h2><span id="feedCount"></span>
+          <button class="btn small" id="popFeed" type="button" title="Open the roll feed and the dice together in their own window, for a second screen">2nd screen</button></div>
+        <label class="check" style="margin-bottom:.3rem"><input type="checkbox" id="feedOn"> Players can see the feed</label>
+        <label class="check" style="margin-bottom:.6rem"><input type="checkbox" id="shareDm"> Share my rolls in the feed</label>
+        <p class="hint" style="margin:0 0 .5rem">You always see every player roll.</p>
+        <ol class="feed" id="feedList"></ol>
+        <button class="btn small ghost" id="clearFeed" type="button">Clear feed</button>
+      </section>
+    </div>
+
+    <div class="scol" data-col="cb">
+      <section class="card" id="tokCard">
+        <div class="card-head"><h2>Tokens</h2><span id="tokCount"></span>
+          <button class="btn small" id="popTok" type="button" title="Open the token list in its own window, for a second screen">2nd screen</button></div>
+        <form id="addForm" autocomplete="off">
+          <div class="seg" role="group" aria-label="Token type" id="typeSeg">
+            <button type="button" data-type="pc" aria-pressed="true">Player</button>
+            <button type="button" data-type="npc" aria-pressed="false">NPC</button>
+            <button type="button" data-type="enemy" aria-pressed="false">Enemy</button>
+            <button type="button" data-type="object" aria-pressed="false">Object</button>
+          </div>
+          <select id="objKind" aria-label="What kind of object" hidden style="margin-bottom:.4rem"></select>
+          <div class="addrow">
+            <input id="tokName" type="text" placeholder="Name" aria-label="Token name" maxlength="40">
+            <input id="tokCount2" type="number" min="1" max="20" value="1" aria-label="How many">
+          </div>
+          <button class="btn small primary" type="submit">Add to map</button>
+        </form>
+        <div class="tokhead tx" aria-hidden="true"><span></span><span>Name</span><span>Type</span><span>Hit points</span><span>AC</span><span></span></div>
+        <ul id="tokList" style="margin-top:.7rem"></ul>
+      </section>
+
+      <section class="card outstrip" id="tokPh" hidden>
+        <div class="card-head"><h2>Tokens</h2><span data-where>In their own window</span></div>
+        <div class="btnrow"><button class="btn small" type="button" data-act="show">Show that window</button><button class="btn small" type="button" data-act="back">Bring them back here</button></div>
+      </section>
+    </div>
   </aside>
 </div>
 

@@ -4,14 +4,14 @@ import { tacticsFor, tacticsHTML, dangerOf, diceAvg } from "./tactics.js";
 import { pcFromSheet, parseBonus, parseDamageText } from "./actionrules.js";
 import { isCollapsed, setCollapsed } from "./dmlayout.js";
 import { splitPop, openTab } from "./popmenu.js";
-import { overCap, withGear, plainStats, hasGearAttacks, isEquipped, creatureWeaponAttack, RARITIES, COINS, COIN_CP, DESC_MAX, priceOf, priceText, payCoins, coinsText, coinsCp, itemMetaHTML } from "./npcgear.js";
+import { overCap, withGear, plainStats, hasGearAttacks, isEquipped, creatureWeaponAttack, RARITIES, COINS, COIN_CP, DESC_MAX, priceOf, priceText, payCoins, coinsText, coinsCp, itemMetaHTML, powersHTML, cleanPowers, cleanHist, POWER_PER } from "./npcgear.js";
 import { homebrewItems, hbState, decide } from "./homebrew.js";
 import { classList, setClasses, canAddClass, prereqText, mcSlots, hitDiceText } from "./multiclass.js";
 import { CLASS_LIST } from "./subclasses.js";
 import { areaFrom } from "./aoe.js";
 import { placeArea } from "./aoeui.js";
 import { oaTriggers, engagedIds, reachFromAttacks, sideOf } from "./engage.js";
-import { weaponOf, gearAttack } from "./gear.js";
+import { weaponOf, gearAttack, PROPS, DTYPES, cleanGear } from "./gear.js";
 import { featTotals } from "./feats.js";
 import { subclassEffects } from "./subeffects.js";
 import { gearSummary, syncGearFromItems } from "./gear.js";
@@ -32,6 +32,7 @@ import { openActionDialog, resultHTML, ord as ordinal } from "./actions.js";
 import { merge3, applyInPlace, clone, deepEq } from "./merge.js";
 import { openPanoOverlay } from "./panoview.js";
 import { mountLocations } from "./locations.js";
+import { mountDmNotes } from "./dmnotes.js";
 
 const popDocs = new Set();   // the pages of any pop-out windows (the map, the combat window) that are open
 // Looks in this page first, then in the pop-out windows, so every control keeps working wherever it is.
@@ -269,7 +270,7 @@ async function flush() {
   }
 }
 
-const unloadGuard = (e) => { if (dirty || saving) { e.preventDefault(); e.returnValue = ""; } };
+const unloadGuard = (e) => { if (dirty || saving || dmNotes?.pending()) { e.preventDefault(); e.returnValue = ""; } };
 window.addEventListener("beforeunload", unloadGuard);
 
 function changed() {
@@ -299,7 +300,7 @@ function toast(msg) {
 /* ---------- dialogs ---------- */
 const dlg = $("#dlg");
 function openDlg(html, onSubmit, onMount) {
-  if (popCtl || combatCtl) window.focus();   // dialogs open on the main screen, so bring that window forward
+  if (popCtl || combatCtl || modCtl.dice || modCtl.tokens) window.focus();   // dialogs open on the main screen, so bring that window forward
   dlg.innerHTML = html;
   const f = dlg.querySelector("form");
   f.addEventListener("submit", (e) => {
@@ -350,8 +351,7 @@ function renderMap() {
   renderPanoBar();
   $("#autoApply").checked = !!state.autoApply;
   $("#freeExplore").checked = !!state.freeExplore;
-  $("#autoApprove").checked = !!state.autoApprove;
-  $("#autoJoin").checked = !!state.autoJoin;
+  $("#joinCard").hidden = !!state.joinsClosed;   // (closed to new players: requests wait in Settings)
   syncSizeControls();
 }
 
@@ -376,9 +376,14 @@ $("#file").addEventListener("change", async (e) => {
 });
 $("#fit").onclick = () => mv.fit();
 $("#mapOn").onchange = (e) => { state.mapOn = e.target.checked; changed(); };
-$("#freeExplore").onchange = (e) => { state.freeExplore = e.target.checked; changed(); };
-$("#autoApprove").onchange = (e) => { state.autoApprove = e.target.checked; changed(); };
-$("#autoJoin").onchange = (e) => { state.autoJoin = e.target.checked; changed(); updateJoins(pendingJoins); };
+$("#freeExplore").onchange = (e) => { setFreeExplore(e.target.checked); };
+function setFreeExplore(on) {
+  state.freeExplore = !!on;
+  changed();
+  if ($("#freeExplore").checked !== !!on) $("#freeExplore").checked = !!on;
+  toast(on ? "Free explore is on: out of combat, players move their own characters." : "Free explore is off: players ask to move, and you approve each move.");
+  updateMoves(pendingMoves);   // (anything waiting goes through now, if it can)
+}
 $("#gridOn").onchange = (e) => { state.grid.on = e.target.checked; changed(); };
 $("#snapOn").onchange = (e) => { state.grid.snap = e.target.checked; bump(); scheduleSave(); renderMap(); };
 function gridChanged() {
@@ -525,20 +530,28 @@ $("#revealPcs").onclick = () => {
 };
 
 /* ---------- tabs ---------- */
-const TABS = { map: ["tabMap", "paneMap"], loc: ["tabLoc", "paneLoc"], inv: ["tabInv", "paneInv"], party: ["tabParty", "paneParty"], obj: ["tabObj", "paneObj"], crea: ["tabCrea", "paneCrea"], camp: ["tabCamp", "paneCamp"] };
+const TABS = { map: ["tabMap", "paneMap"], loc: ["tabLoc", "paneLoc"], inv: ["tabInv", "paneInv"], party: ["tabParty", "paneParty"], obj: ["tabObj", "paneObj"], crea: ["tabCrea", "paneCrea"], camp: ["tabCamp", "paneCamp"], notes: ["tabNotes", "paneNotes"] };
+/* The DM's Notes tab (an idea bank): loaded the first time it's opened. */
+let dmNotes = null, campaignTitle = "";
+function ensureDmNotes() {
+  dmNotes ||= mountDmNotes($("#dmNotesRoot"), { room, pin, toast, campaignName: () => campaignTitle });
+  if (!campaignTitle) call(`campdoc/${room}`, { pin }).then((r) => { campaignTitle = String(r?.doc?.campaign?.name || "").trim(); }).catch(() => {});   // (for the PDF's title)
+  return dmNotes;
+}
 function setTab(t) {
   tab = t;
   for (const [k, [btn, pane]] of Object.entries(TABS)) {
     $("#" + btn).setAttribute("aria-selected", k === t);
-    const el = k === "map" && popCtl ? mapHolder : $("#" + pane);   // with the map on another screen, this tab shows a note
-    el.hidden = k !== t;
+    if (k === "map" && popCtl) continue;   // (the map is in its own window, where it always shows)
+    $("#" + pane).hidden = k !== t;
   }
-  if (popCtl) paneMap.hidden = false;   // over there the map is always showing
-  mapHolder.hidden = !(popCtl && t === "map");
+  if (popCtl) paneMap.hidden = false;
+  relayout();   // with the map on another screen, this tab is the table: the panel's cards across the whole width
   if (t === "inv") renderInv();
   if (t === "party") { renderParty(); renderGlance(); pullSheets(); }
   if (t === "obj") renderObjectives();
   if (t === "camp") ensureCampaign();
+  if (t === "notes") ensureDmNotes();
   if (t === "crea") ensureCreatures();
   if (t === "loc") { locs?.render(); refreshLocLinks(); }
 }
@@ -574,15 +587,6 @@ function jumpToLink(x) {
 /* ---------- the map on a second screen ---------- */
 let popCtl = null, popBusy = false, mapPopDoc = null;
 const paneMap = document.getElementById("paneMap");
-const mapHolder = document.createElement("section");
-mapHolder.className = "pane";
-mapHolder.id = "mapPlaceholder";
-mapHolder.hidden = true;
-mapHolder.innerHTML = `<div class="poppednote"><h2>The map is on your other screen</h2>
-  <p>Everything you do there, like moving tokens, painting fog and changing the grid, works as usual. The tabs here are free for other things.</p>
-  <div class="row" style="flex:0 0 auto"><button class="btn primary" type="button" data-act="show">Show the map window</button>
-  <button class="btn" type="button" data-act="back">Bring the map back here</button></div></div>`;
-paneMap.after(mapHolder);
 
 async function popOutMap() {
   if (popCtl) { popCtl.focus(); return; }
@@ -598,7 +602,7 @@ async function popOutMap() {
     mapPop.busy("Show map window");
     setTab(tab);
     mv.fit();
-    toast("The map is open in its own window. Drag it to your other screen.");
+    toast("The map is open in its own window. Drag it to your other screen. This tab is now the table.");
   } finally { popBusy = false; }
 }
 
@@ -614,23 +618,20 @@ function onPopClosed() {
 
 /* Any of the DM's screens as a tab in this browser: each tab is a DM page of its own, so they all stay live. */
 const TAB_PAGES = {
-  map: ["?view=map", "The map"], combat: ["?view=combat", "Combat screen"], party: ["?view=full&tab=party", "Party sheets"], inv: ["?view=full&tab=inv", "Inventory"],
-  crea: ["?view=full&tab=crea", "NPCs & Enemies"], camp: ["?view=full&tab=camp", "Campaign"], full: ["?view=full", "Everything"],
+  map: ["?view=map", "The map"], combat: ["?view=combat", "Combat screen"], dice: ["?view=dice", "Dice & roll feed"], tokens: ["?view=tokens", "Tokens"],
+  party: ["?view=full&tab=party", "Party sheets"], inv: ["?view=full&tab=inv", "Inventory"], crea: ["?view=full&tab=crea", "NPCs & Enemies"],
+  camp: ["?view=full&tab=camp", "Campaign"], table: ["?view=table", "Table (no map)"], full: ["?view=full", "Everything"],
 };
 function tabOpen(k) {
   if (!openTab(`dm.html${TAB_PAGES[k][0]}`, `dmtable-tab-${k}-${room}`)) toast("The tab didn't open. Allow pop-ups for this site, then try again.");   // (not the windows' names: a window and a tab can both be open)
 }
 const moreTabs = (skip) => [
-  { k: "combat", hint: "Initiative and everyone's stat blocks" }, { k: "party", hint: "Every player's character sheet" }, { k: "inv", hint: "" },
-  { k: "crea", hint: "" }, { k: "camp", hint: "" }, { k: "full", hint: "The whole DM screen" }, { k: "map", hint: "Just the map and its tools" },
+  { k: "combat", hint: "Initiative and everyone's stat blocks" }, { k: "dice", hint: "The dice and the roll feed together" }, { k: "tokens", hint: "Every token, with hit points and AC" },
+  { k: "party", hint: "Every player's character sheet" }, { k: "inv", hint: "" }, { k: "crea", hint: "" }, { k: "camp", hint: "" },
+  { k: "table", hint: "Everything but the map, spread out" }, { k: "full", hint: "The whole DM screen" }, { k: "map", hint: "Just the map and its tools" },
 ].filter((x) => x.k !== skip).map((x) => ({ label: TAB_PAGES[x.k][1], hint: x.hint, run: () => tabOpen(x.k) }));
 const mapPop = splitPop($("#popMap"), { what: "the map", labels: { window: "Map on 2nd screen", tab: "Map in a new tab" },
   titles: { window: "Open the map in its own window, for a second screen", tab: "Open the map as a tab in this browser" }, onWindow: popOutMap, onTab: () => tabOpen("map"), more: moreTabs("map") });
-mapHolder.addEventListener("click", (e) => {
-  const b = e.target.closest("[data-act]");
-  if (b?.dataset.act === "show") popCtl?.focus();
-  else if (b?.dataset.act === "back") popCtl?.close();
-});
 
 
 /* ---------- initiative and stat blocks on a second screen ---------- */
@@ -638,12 +639,13 @@ let combatCtl = null, combatBusy = false, combatDoc = null, combatPanel = null, 
 let combatMode = localStorage.getItem("combatMode") === "all" ? "all" : "turn", pinnedId = "", pcSheets = new Map();
 const initCard = document.getElementById("initCard");
 const initHolder = document.createElement("section");
-initHolder.className = "card";
+initHolder.className = "card outstrip";
 initHolder.id = "initPlaceholder";
 initHolder.hidden = true;
-initHolder.innerHTML = `<div class="card-head"><h2>Initiative</h2></div>
-  <p class="hint" style="margin:0 0 .6rem">The initiative tracker and everyone's stat blocks are open in their own window. Everything works there as usual.</p>
-  <div class="btnrow"><button class="btn small primary" type="button" data-act="show">Show that window</button><button class="btn small" type="button" data-act="back">Bring it back here</button></div>`;
+/* While the tracker is on another screen, a one-line strip: whose turn it is, and Next turn, so the rest of the panel moves up. */
+initHolder.innerHTML = `<div class="card-head"><h2>Initiative</h2><span data-where>With the stat blocks, in their own window</span></div>
+  <p class="outline" data-turn></p>
+  <div class="btnrow"><button class="btn small primary" type="button" data-act="next">Next turn</button><button class="btn small" type="button" data-act="show">Show that window</button><button class="btn small" type="button" data-act="back">Bring it back here</button></div>`;
 initCard.after(initHolder);
 
 async function openCombat() {
@@ -665,9 +667,9 @@ async function openCombat() {
       return;
     }
     popDocs.add(ctl.doc);
-    initHolder.hidden = false;
     $("#popInit").hidden = true;   // (it's in the window now)
     startCombatPanel(statsEl, ctl);
+    relayout();
     toast("Combat is open in its own window. Drag it to your other screen.");
   } finally { combatBusy = false; }
 }
@@ -708,7 +710,7 @@ function enterCombatView() {
 }
 
 /* ---------- what this screen shows ---------- */
-const VIEWS = ["full", "combat", "map"];
+const VIEWS = ["full", "table", "combat", "map", "dice", "tokens"];
 const VIEW = (() => { const v = new URLSearchParams(location.search).get("view") || localStorage.getItem("dmView") || "full"; return VIEWS.includes(v) ? v : "full"; })();
 document.body.dataset.view = VIEW;
 $("#viewSel").value = VIEW;
@@ -725,9 +727,9 @@ function onCombatClosed(wrap, statsEl) {
   combatCtl = null; combatDoc = null; combatPanel = null; pinnedId = ""; combatLastTurn = null;
   wrap.replaceWith(initCard);
   statsEl.remove();
-  initHolder.hidden = true;
   $("#popInit").hidden = false;
   renderInit();
+  relayout();
 }
 
 /* The players' character sheets, for their cards. */
@@ -779,9 +781,205 @@ splitPop($("#popInit"), { what: "the initiative tracker", labels: { window: "2nd
   onWindow: openCombat, onTab: () => tabOpen("combat"), more: moreTabs("combat") });
 initHolder.addEventListener("click", (e) => {
   const b = e.target.closest("[data-act]");
-  if (b?.dataset.act === "show") combatCtl?.focus();
-  else if (b?.dataset.act === "back") combatCtl?.close();
+  if (b?.dataset.act === "next") step(1);
+  else if (b?.dataset.act === "show") combatCtl?.focus();
+  else if (b?.dataset.act === "back") bringBack("init");
 });
+
+/* ---------- the dice and the roll feed, and the token list, on a second screen ----------
+   Like the combat window: the cards themselves move into the window, so they keep working exactly as before, and a one-line
+   strip in the panel says where they went. The dice and the roll feed travel together. */
+const MODS = {
+  dice: { cards: ["diceCard", "feedCard"], cls: "dicewin", title: "Dice & roll feed", ph: "dicePh", w: 1100, h: 820 },
+  tokens: { cards: ["tokCard"], cls: "tokwin", title: "Tokens", ph: "tokPh", w: 1240, h: 800 },
+};
+const modCtl = { dice: null, tokens: null }, modBusy = { dice: false, tokens: false };
+/* Where each card lives in the panel (column boxes: see dm.html). */
+const COLS = { c1: ["initCard", "initPlaceholder", "tacCard"], c2: ["actCard", "diceCard", "dicePh"], c3: ["joinCard", "moveCard", "feedCard"], cb: ["tokCard", "tokPh"] };
+const cardEl = {};
+for (const ids of Object.values(COLS)) for (const id of ids) cardEl[id] = document.getElementById(id);
+const onAnotherScreen = (el) => el.ownerDocument !== document || !!el.closest("#viewHost, .combatwin, .dicewin, .tokwin");
+/* Every card back in its own column box, in order (a card that's on another screen stays there). */
+function homeCards() {
+  for (const [col, ids] of Object.entries(COLS)) {
+    const box = document.querySelector(`.side .scol[data-col="${col}"]`);
+    const want = ids.map((id) => cardEl[id]).filter((el) => el && !onAnotherScreen(el)), have = [...box.children];
+    if (want.length === have.length && want.every((el, i) => have[i] === el)) continue;
+    for (const el of want) box.append(el);
+  }
+}
+
+async function popModule(k) {
+  const m = MODS[k];
+  if (modCtl[k]) { modCtl[k].focus(); return; }
+  if (modBusy[k] || (VIEW !== "full" && VIEW !== "table")) return;
+  modBusy[k] = true;
+  try {
+    const wrap = document.createElement("div");
+    wrap.className = m.cls;
+    cardEl[m.cards[0]].before(wrap);
+    for (const id of m.cards) { cardEl[id].hidden = false; wrap.append(cardEl[id]); }
+    const ctl = await openPopout({ el: wrap, name: `dmtable-${k}-${room}`, title: `${m.title} · ${room}`, width: m.w, height: m.h, onClose: () => onModClosed(k, wrap) });
+    if (!ctl) {
+      wrap.className = "";
+      homeCards();
+      wrap.remove();
+      toast(`The ${m.title.toLowerCase()} window didn't open. Allow pop-ups for this site, then try again.`);
+      return;
+    }
+    modCtl[k] = ctl;
+    popDocs.add(ctl.doc);
+    relayout();
+    if (k === "tokens") { renderTokens(); ctl.win.addEventListener("resize", () => renderTokens()); }   // (it has room for hit points and armor class there)
+    toast(`${m.title}: open in their own window. Drag it to your other screen.`);
+  } finally { modBusy[k] = false; }
+}
+function onModClosed(k, wrap) {
+  if (modCtl[k]) popDocs.delete(modCtl[k].doc);
+  modCtl[k] = null;
+  wrap.className = "";   // (so its cards count as here again)
+  homeCards();
+  wrap.remove();
+  relayout();
+  if (k === "tokens") renderTokens();
+}
+for (const [btn, k] of [["#popDice", "dice"], ["#popFeed", "dice"], ["#popTok", "tokens"]]) {
+  const what = k === "dice" ? "the dice and roll feed" : "the token list";
+  splitPop($(btn), { what, labels: { window: "2nd screen", tab: "New tab" },
+    titles: { window: `Open ${what} in their own window, for a second screen`, tab: `Open ${what} as a tab in this browser` },
+    onWindow: () => popModule(k), onTab: () => tabOpen(k), more: moreTabs(k) });
+  cardEl[MODS[k].ph].addEventListener("click", (e) => {
+    const b = e.target.closest("[data-act]");
+    if (b?.dataset.act === "show") modCtl[k]?.focus();
+    else if (b?.dataset.act === "back") bringBack(k);
+  });
+}
+/* This whole screen is one of them (?view=dice or ?view=tokens): a tab of its own, or another device. */
+function enterModView(k) {
+  const m = MODS[k], host = $("#viewHost"), wrap = document.createElement("div");
+  wrap.className = m.cls;
+  for (const id of m.cards) { cardEl[id].hidden = false; wrap.append(cardEl[id]); }
+  host.append(wrap);
+  host.hidden = false;
+  for (const b of ["#popDice", "#popFeed", "#popTok"]) $(b).hidden = true;
+  if (k === "tokens") renderTokens();
+}
+
+/* ---------- which of the DM's screens are open in this browser ----------
+   Each DM page for this table tells the others in this browser what it shows (the map, the combat screen, the dice...), so the
+   first tab can give the room to whatever is still here. A page that goes away says so; one that stops answering is dropped. */
+const PEER = uid(), peers = new Map();   // the other pages: id -> { view, at }
+let bc = null, lastWho = 0, released = false;
+try { bc = new BroadcastChannel(`dmtable-${room}`); } catch { /* an older browser: each page just shows everything */ }
+const say = (m) => { try { bc?.postMessage({ ...m, from: PEER }); } catch { /* closed */ } };
+const elsewhere = (v) => [...peers.values()].some((p) => p.view === v);
+if (bc) bc.onmessage = (ev) => {
+  const m = ev.data || {};
+  if (!m.from || m.from === PEER) return;
+  if (m.kind === "who" || m.kind === "here") {
+    if (m.kind === "who" && !released) say({ kind: "here", view: VIEW });
+    const was = peers.get(m.from)?.view;
+    peers.set(m.from, { view: m.view, at: Date.now() });
+    if (was !== m.view) relayout();
+  } else if (m.kind === "bye") { if (peers.delete(m.from)) relayout(); }
+  else if (m.kind === "close" && m.view === VIEW && !released) releaseTab();
+};
+function whoIsThere() {
+  let gone = false;
+  if (lastWho) for (const [id, p] of peers) if (p.at < lastWho) { peers.delete(id); gone = true; }   // (didn't answer last time)
+  if (gone) relayout();
+  lastWho = Date.now();
+  if (!released) say({ kind: "who", view: VIEW });
+}
+whoIsThere();
+setInterval(whoIsThere, 5000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) whoIsThere(); });
+window.addEventListener("pagehide", () => say({ kind: "bye" }));
+/* The main screen asked for this one back: close this tab (or, if the browser won't let a page close itself, say so). */
+function releaseTab() {
+  released = true;
+  say({ kind: "bye" });
+  try { window.close(); } catch { /* not allowed */ }
+  setTimeout(() => {
+    if (window.closed) return;
+    const d = document.createElement("div");
+    d.className = "released";
+    d.innerHTML = `<div class="poppednote"><h2>Back on your main screen</h2><p>You can close this tab.</p><button class="btn" type="button">Show it here again</button></div>`;
+    d.querySelector("button").onclick = () => location.reload();
+    document.body.append(d);
+  }, 500);
+}
+function bringBack(k) {
+  const ctl = k === "map" ? popCtl : k === "init" ? combatCtl : modCtl[k];
+  if (ctl) { ctl.close(); return; }
+  const v = k === "init" ? "combat" : k;
+  say({ kind: "close", view: v });
+  for (const [id, p] of peers) if (p.view === v) peers.delete(id);
+  relayout();
+}
+
+/* ---------- the first tab gives the room to whatever is still here ----------
+   With the map on another screen (a window, another tab, or this is the "Table" screen), the Map tab becomes "Table": the side
+   panel's cards spread across the whole width. Whatever else is on another screen leaves a one-line strip saying so. */
+let wasCmd = false;
+const whereIs = (k) => {
+  if (k === "map") return popCtl ? "window" : elsewhere("map") ? "tab" : VIEW === "table" ? "none" : "";
+  if (k === "init") return combatCtl ? "window" : elsewhere("combat") ? "tab" : "";
+  return modCtl[k] ? "window" : elsewhere(k) ? "tab" : "";
+};
+function relayout() {
+  if (VIEW !== "full" && VIEW !== "table") return;   // (a screen that shows one thing doesn't rearrange)
+  homeCards();
+  const app = document.querySelector(".app"), wm = whereIs("map"), cmd = !!wm && tab === "map";
+  app.classList.toggle("cmd", cmd);
+  app.classList.toggle("side-min", !cmd && isCollapsed("side:min"));
+  $("#tabMap").textContent = wm ? "Table" : "Map";
+  $("#cmdBar").hidden = !cmd;
+  if (cmd) {
+    $("#cmdWhere").textContent = wm === "window" ? "The map is in its own window." : wm === "tab" ? "The map is open in another tab." : "This screen shows the table without the map.";
+    $("#cmdHint").textContent = wm === "none" ? "Use it beside a screen showing the map, or show the map here too." : "Move tokens there, or from the Tokens list below. This tab gives the table tools the whole width.";
+    $("#cmdShow").hidden = wm !== "window";
+    $("#cmdBack").textContent = wm === "none" ? "Show the map here" : "Bring the map back";
+  }
+  if (wasCmd && !cmd) requestAnimationFrame(() => mv.fit());
+  wasCmd = cmd;
+  const wi = whereIs("init");
+  initHolder.hidden = !wi;
+  if (initCard.ownerDocument === document && !initCard.closest(".combatwin")) initCard.hidden = wi === "tab";
+  initHolder.querySelector("[data-where]").textContent = wi === "tab" ? "Open in another tab" : "With the stat blocks, in their own window";
+  initHolder.querySelector('[data-act="show"]').hidden = wi !== "window";
+  for (const k of ["dice", "tokens"]) {
+    const m = MODS[k], w = whereIs(k), ph = cardEl[m.ph];
+    ph.hidden = !w;
+    ph.querySelector("[data-where]").textContent = w === "tab" ? "Open in another tab" : "In their own window";
+    ph.querySelector('[data-act="show"]').hidden = w !== "window";
+    for (const id of m.cards) if (!onAnotherScreen(cardEl[id])) cardEl[id].hidden = w === "tab";
+  }
+  syncSide();
+}
+/* A column box with nothing showing in it takes no room; the rail only offers cards that are here. */
+function syncSide() {
+  for (const box of document.querySelectorAll(".side .scol")) {
+    const empty = ![...box.children].some((c) => !c.hidden);
+    if (box.hidden !== empty) box.hidden = empty;
+  }
+  for (const b of document.querySelectorAll(".siderail [data-rail]")) {
+    const c = cardEl[b.dataset.rail], gone = !c || c.hidden || onAnotherScreen(c);
+    if (b.hidden !== gone) b.hidden = gone;
+  }
+}
+new MutationObserver(syncSide).observe(document.querySelector(".side"), { subtree: true, attributes: true, attributeFilter: ["hidden"] });
+$("#cmdShow").onclick = () => popCtl?.focus();
+$("#cmdBack").onclick = () => {
+  if (whereIs("map") === "none") {   // the Table screen: show everything here instead
+    localStorage.setItem("dmView", "full");
+    const u = new URL(location.href);
+    u.searchParams.delete("view");
+    location.href = u.toString();
+    return;
+  }
+  bringBack("map");
+};
 
 /* Campaign details and session log: loaded the first time the tab is opened. */
 let campaign = null;
@@ -1144,6 +1342,9 @@ function renderInit() {
     </li>`;
   }).join("");
   $("#initList").innerHTML = rows || '<li class="empty">Use “Init” on a token below, or “Add everyone”.</li>';
+  const cur = I.on ? byId.get(I.turnId) : null, strip = initHolder.querySelector("[data-turn]");
+  strip.innerHTML = I.on ? `Round ${I.round}${cur ? ` · ${esc(cur.name)}'s turn` : ""} <small>${esc(I.list.map((it) => byId.get(it.id)?.name).filter(Boolean).join(" · "))}</small>` : "Combat hasn't started.";
+  initHolder.querySelector('[data-act="next"]').hidden = !I.on;
 }
 
 $("#initList").addEventListener("click", (e) => {
@@ -1223,25 +1424,52 @@ function step(dir) {
 $("#nextBtn").onclick = () => step(1);
 $("#prevBtn").onclick = () => step(-1);
 
-/* ---------- token list ---------- */
+/* ---------- token list ----------
+   With room (the first tab with the map elsewhere, or a screen of its own) each row also shows its type, hit points and armor
+   class, as a table: see #tokCard's container rule in styles.css. */
+const TYPE_WORD = { pc: "Player", npc: "NPC", enemy: "Enemy", object: "Object" };
+const acNum = (v) => { const n = parseInt(String(v ?? ""), 10); return Number.isFinite(n) ? n : null; };
+function tokAc(e) {
+  if (e.ac != null && e.ac !== "") return acNum(e.ac);
+  if (e.cid) { const c = (creaturesCache || []).find((x) => x.id === e.cid); return c ? acNum(c.ac) : null; }
+  if (e.type === "pc") { try { return pcInfo(e)?.ac ?? null; } catch { return null; } }
+  return null;
+}
+const tokWide = () => (cardEl.tokCard?.getBoundingClientRect().width || 0) >= 640;
+let tokLibAsked = false;
 function renderTokens() {
   $("#tokCount").textContent = `${state.ents.length} on the map`;
+  const wide = tokWide();
+  if (wide && !creaturesCache && !tokLibAsked && state.ents.some((e) => e.cid)) {   // (armor class from the stat blocks)
+    tokLibAsked = true;
+    ensureCreatures().list().then((l) => { creaturesCache = l; renderTokens(); }).catch(() => {});
+  }
   $("#tokList").innerHTML = state.ents.map((e) => {
-    const inInit = state.init.list.some((i) => i.id === e.id);
+    const inInit = state.init.list.some((i) => i.id === e.id), ac = wide ? tokAc(e) : null;
     return `<li class="trow ${selId === e.id || selGroup.has(e.id) ? "sel" : ""} ${e.down ? "down" : ""}" data-id="${e.id}">
       ${e.type === "object" && (e.icon ?? "📦") ? `<span class="oicon" aria-hidden="true">${esc(e.icon ?? "📦")}</span>`
         : `<span class="dot" style="--c:${(e.type === "object" && e.tint) || TYPES[e.type].color}"></span>`}
       <button class="tname" data-act="focus">${esc(e.name)}</button>
+      <span class="tx ttype" style="color:${TYPES[e.type].color}">${TYPE_WORD[e.type] || ""}</span>
+      ${e.type === "object" && e.hp == null ? '<span class="tx thp"></span>' : `<button class="tx thp ihp" data-act="hp" title="Damage or heal ${esc(e.name)}">${hpText(e)}</button>`}
+      <span class="tx tac" title="Armor class">${ac ?? "—"}</span>
+      <span class="tbtns">
       ${e.hidden && e.pdc != null && e.pdc !== "" ? `<small class="dcnote" title="Perception DC to notice it">DC ${esc(e.pdc)}</small>` : ""}
       ${e.hidden && e.noticed ? `<small class="noticed-tag" title="Spotted with a Perception check">Noticed by ${esc(e.noticed.by)} (${esc(e.noticed.roll)})</small><button class="btn small primary" data-act="reveal">Reveal</button>` : ""}
       <button class="btn small ghost" data-act="vis" aria-pressed="${!!e.hidden}">${e.hidden ? "Hidden" : "Visible"}</button>
-<button class="btn small ghost" data-act="rot" aria-label="Turn ${esc(e.name)} ${e.type === "object" ? 90 : 45} degrees" title="Turn ${e.type === "object" ? 90 : 45}°">↻</button>
+      <button class="btn small ghost" data-act="rot" aria-label="Turn ${esc(e.name)} ${e.type === "object" ? 90 : 45} degrees" title="Turn ${e.type === "object" ? 90 : 45}°">↻</button>
       <button class="btn small ghost" data-act="init" aria-pressed="${inInit}">Init</button>
       ${e.cid ? '<button class="btn small ghost" data-act="stats" title="Show its stat block">Stats</button>' : ""}
       ${e.type === "pc" ? '<button class="btn small ghost" data-act="sheet" title="Show this character\'s stats, abilities and spells">Sheet</button>' : ""}
       <button class="btn small ghost" data-act="edit">Edit</button>
+      </span>
     </li>`;
   }).join("") || '<li class="empty">No tokens yet. Add your players first.</li>';
+}
+/* The list changes shape with its width (the first tab, a window): draw it again when it crosses the line. */
+{
+  let wasWide = null;
+  new ResizeObserver(() => { const w = tokWide(); if (state && w !== wasWide) { wasWide = w; renderTokens(); } }).observe(cardEl.tokCard || document.getElementById("tokCard"));
 }
 /* Turning a token: objects a quarter turn, creatures 45° (their facing). */
 function turnToken(e, dir, quiet) {
@@ -1286,6 +1514,7 @@ $("#tokList").addEventListener("click", (ev) => {
     case "reveal": e.hidden = false; delete e.noticed; changed(); break;
     case "sheet": showPcCard(id); break;
     case "edit": editToken(id); break;
+    case "hp": hpDialog(id); break;
   }
 });
 
@@ -1313,6 +1542,7 @@ function itemCard(it, o) {
         <article class="item" data-id="${it.id}" data-owner="${o.id}">
           <span class="grip" aria-hidden="true">⋮⋮</span>
           <div class="imain"><b>${esc(it.name)}</b>${(() => { const m = itemMetaHTML(it); return m ? `<span class="imeta">${m}</span>` : ""; })()}${it.note ? `<small>${esc(shortNote(it.note))}</small>` : ""}
+            ${(it.powers || []).length ? `<small class="ipwtag">✦ ${it.powers.map((x) => esc(x.name) + (x.hidden ? " (dormant)" : "")).join(", ")}</small>` : ""}
             ${it.held ? `<span class="iheld">Rarer than your starting limit: waiting for you. <button type="button" class="btn small primary" data-allow>Allow it</button></span>` : ""}
             ${o.npc ? `<span><button type="button" class="ieq" data-eq aria-pressed="${eq}" title="${eq ? "It's using this. Tap to put it away." : "Tap to have it use this (wield or wear it)."}">${eq ? "Equipped" : o.kind === "npc" && shopOpen(o.id) ? "For sale" : "Not equipped"}</button></span>` : ""}</div>
           <div class="qty"><button data-q="-1" aria-label="Decrease quantity">−</button><span>${it.qty}</span><button data-q="1" aria-label="Increase quantity">+</button></div>
@@ -1401,7 +1631,7 @@ board.addEventListener("change", (e) => {
 /* The item library: copies go into whichever column is chosen (an enemy uses what it's given; an NPC keeps it, for its shop). */
 const ownerLabel = (o) => (o.kind === "pc" ? `${o.name} (player)` : o.npc ? `${o.name} (${o.kind === "npc" ? "NPC" : "enemy"})` : o.name);
 function openItems(target = "stash") {
-  openItemLibrary({ doc: document, room, who: "dm", target,
+  openItemLibrary({ doc: document, room, pin, who: "dm", target,
     targets: () => owners().map((o) => ({ id: o.id, name: ownerLabel(o), kind: o.kind })),
     onAdd(item, { target: to, use }) {
       const o = owners().find((x) => x.id === to);
@@ -1455,6 +1685,9 @@ async function itemDialog(owner, it) {
       <div class="field gfield"><span class="lbl">Weapon, shield or focus</span><p class="hint" data-gsum>${it?.gear ? esc(gearSummary(it.gear)) : npc ? "Not a weapon, shield or focus. Give it stats and, equipped, it counts on this one's stat block." : "Not a weapon, shield or focus. Give it stats and, in a player's hands, it appears on their sheet."}</p>
         <button type="button" class="btn small" data-gbuild>${it?.gear ? "Change its stats…" : "Make it a weapon, shield or focus…"}</button>
         <button type="button" class="btn small ghost" data-gclear ${it?.gear ? "" : "hidden"}>Remove the stats</button></div>
+      <div class="field pwfield"><span class="lbl">Powers and story</span>
+        <div data-pwbox>${it ? powersHTML(it, { dm: true }) || '<p class="hint">None yet. Evolve it to give it powers, magic or a new name, keeping it the same item (whoever holds it keeps it).</p>' : '<p class="hint">Add the item first; then you can evolve it.</p>'}</div>
+        ${it ? '<button type="button" class="btn small primary" data-evolve>Evolve this item…</button> <button type="button" class="btn small" data-tohb title="Players in your campaigns can pick it in Session 0, and you can add it from the item library">Add to the homebrew library</button>' : ""}</div>
       ${npc ? `<label class="check"><input type="checkbox" name="use" ${(it ? isEquipped(it) : oe.type === "enemy") ? "checked" : ""}> Equipped: ${esc(oe.name)} is using it</label>
         <p class="hint eqhint">An equipped weapon is one of its attacks, a shield adds to its AC, a magic focus to its spells.${oe.type === "npc" ? " In a shop, equipped things aren't for sale." : ""}</p>` : ""}
       ${npc && oe.type === "npc" && it && buyers.length ? `<fieldset class="sellbox"><legend>Sell it to a player</legend>
@@ -1490,6 +1723,39 @@ async function itemDialog(owner, it) {
           const nm = root.querySelector("#i_name"); if (!nm.value.trim()) nm.value = g.name;
         } }));
       root.querySelector("[data-gclear]").addEventListener("click", (e) => { pendingGear = null; root.querySelector("[data-gsum]").textContent = "Not a weapon, shield or focus."; e.currentTarget.hidden = true; });
+      // its powers: mark a use, restore them, reveal a dormant one (or hide it again), remove one; saved straight away
+      root.querySelector("[data-pwbox]")?.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-pwact]"), x = b && (it.powers || []).find((p) => p.id === b.closest("[data-pw]")?.dataset.pw);
+        if (!x) return;
+        const act = b.dataset.pwact;
+        if (act === "use") x.used = Math.min(x.uses, (x.used || 0) + 1);
+        else if (act === "restore") x.used = 0;
+        else if (act === "reveal") { delete x.hidden; (it.hist ||= []).push({ id: uid(), t: Date.now(), title: `${x.name} awakens`, text: "Its dormant power makes itself known." }); toast(`${x.name} is revealed: the players can see it now.`); }
+        else if (act === "hide") { x.hidden = true; toast(`${x.name} is dormant again: the players can't see it.`); }
+        else if (act === "del") { if (!confirm(`Remove ${x.name}?`)) return; it.powers = it.powers.filter((p) => p !== x); }
+        it.hist = cleanHist(it.hist);
+        changed();
+        root.querySelector("[data-pwbox]").innerHTML = powersHTML(it, { dm: true }) || '<p class="hint">None yet.</p>';
+      });
+      root.querySelector("[data-tohb]")?.addEventListener("click", async (e) => {
+        const form = root.querySelector("form");
+        if (!form.reportValidity()) return;
+        applyItemForm(owner, it, Object.fromEntries(new FormData(form)), pendingGear);
+        changed();
+        e.currentTarget.disabled = true;
+        const holder = ent(owner);
+        try {
+          const r = await addToHomebrewLib(it, holder?.type === "pc" ? holder.name : "");
+          toast(r.already ? `${it.name} is already in the homebrew library.` : `${it.name} is in the homebrew library: players in your campaigns can pick it in Session 0.`);
+        } catch (err) { toast(err.message); e.currentTarget.disabled = false; }
+      });
+      root.querySelector("[data-evolve]")?.addEventListener("click", () => {
+        const form = root.querySelector("form");
+        if (!form.reportValidity()) return;
+        applyItemForm(owner, it, Object.fromEntries(new FormData(form)), pendingGear);   // (keep what was just typed)
+        changed();
+        evolveDialog(owner, it);
+      });
       root.querySelector("[data-delete]")?.addEventListener("click", () => {
         state.inv[owner] = state.inv[owner].filter((x) => x.id !== it.id);
         dlg.close();
@@ -1533,6 +1799,86 @@ function applyItemForm(owner, it, d, pendingGear) {
   if (pendingGear !== undefined) { if (pendingGear) target.gear = pendingGear; else delete target.gear; }
   if (!it) (state.inv[owner] ||= []).push(target);
   return target;
+}
+
+/* ---------- evolving an item ----------
+   The same item, grown: a legendary smith imbues a sword, or its dormant magic stirs. It keeps its id, so whoever holds it keeps
+   it and their sheet follows. Every change is written into its story. */
+function evolveDialog(owner, it) {
+  const g = it.gear || null, w = g?.kind === "weapon";
+  const props = w ? Object.entries(PROPS).filter(([k]) => !(g.props || []).includes(k)) : [];
+  openDlg(`
+    <form class="itemform evolveform">
+      <h2>Evolve: ${esc(it.name)}</h2>
+      <p class="hint">It stays the same item: whoever holds it keeps it, and its weapon stats on their sheet follow. Everything here is optional; what changes is written into its story.</p>
+      <div class="field"><label for="ev_title">What happened?</label><input id="ev_title" name="title" type="text" maxlength="80" placeholder="Reforged by Hesk, the last ember-smith"></div>
+      <div class="field"><label for="ev_story">The story</label><textarea id="ev_story" name="story" rows="2" maxlength="800" placeholder="How it happened, what it felt like…"></textarea></div>
+      <fieldset class="setgroup"><legend>What changes</legend>
+        <div class="cgrid itemgrid">
+          <div class="field"><label for="ev_name">Name</label><input id="ev_name" name="name" type="text" maxlength="60" value="${esc(it.name)}"></div>
+          <div class="field"><label for="ev_rar">Rarity</label><select id="ev_rar" name="rarity">${RARITIES.map(([k, l]) => `<option value="${k}" ${k === (it.rarity || "") ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+          ${g ? `<div class="field"><label for="ev_magic">Magic bonus</label><select id="ev_magic" name="magic">${[0, 1, 2, 3].map((n) => `<option value="${n}" ${n === (Number(g.magic) || 0) ? "selected" : ""}>${n ? `+${n}` : "none"}</option>`).join("")}</select></div>` : ""}
+        </div>
+        <label class="check"><input type="checkbox" name="attune" ${it.attune ? "checked" : ""}> Requires attunement</label>
+        ${w ? `<div class="cgrid itemgrid">
+          <div class="field"><label for="ev_xd">Extra damage</label><input id="ev_xd" name="xdice" type="text" maxlength="8" placeholder="1d6" ${(g.extra || []).length >= 3 ? "disabled" : ""}></div>
+          <div class="field"><label for="ev_xt">Damage type</label><select id="ev_xt" name="xtype">${DTYPES.map((t) => `<option>${t}</option>`).join("")}</select></div>
+          <div class="field"><label for="ev_prop">Gains a property</label><select id="ev_prop" name="prop"><option value="">none</option>${props.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></div>
+        </div>${(g.extra || []).length ? `<p class="hint">Already deals ${esc(g.extra.map((x) => `${x.dice} ${x.type}`).join(" + "))} extra.</p>` : ""}` : ""}
+        ${!g ? '<p class="hint">To give it weapon, shield or focus stats, use "Make it a weapon, shield or focus…" in the item\'s own window.</p>' : ""}
+      </fieldset>
+      <fieldset class="setgroup"><legend>A new power</legend>
+        <div class="field"><label for="ev_pn">Name</label><input id="ev_pn" name="pname" type="text" maxlength="60" placeholder="Soul Drinker"></div>
+        <div class="field"><label for="ev_pt">What it does</label><textarea id="ev_pt" name="ptext" rows="2" maxlength="800" placeholder="When you drop a creature to 0 hit points with it, regain 1d8 hit points."></textarea></div>
+        <div class="cgrid itemgrid">
+          <div class="field"><label for="ev_pu">Uses</label><input id="ev_pu" name="puses" type="number" min="0" max="20" value="0" inputmode="numeric"></div>
+          <div class="field"><label for="ev_pp">Recharge</label><select id="ev_pp" name="pper">${POWER_PER.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></div>
+        </div>
+        <label class="check"><input type="checkbox" name="dormant"> Dormant: the players don't know about it yet (reveal it later)</label>
+      </fieldset>
+      <div class="field"><label for="ev_note">Add to its description</label><textarea id="ev_note" name="note" rows="2" maxlength="600" placeholder="Runes of green fire now crawl along the blade."></textarea></div>
+      <label class="check"><input type="checkbox" name="secret"> Keep this change out of the story the players see</label>
+      <div class="dlg-actions"><button type="button" class="btn" data-back>Back</button><button type="submit" class="btn primary">Evolve it</button></div>
+    </form>`, (d) => {
+    const what = [];
+    const name = String(d.name || "").trim();
+    if (name && name !== it.name) { what.push(`renamed from ${it.name}`); it.name = name.slice(0, 60); }
+    if ((d.rarity || "") !== (it.rarity || "") && RARITIES.some(([k]) => k === (d.rarity || ""))) { if (d.rarity) { it.rarity = d.rarity; what.push(RARITIES.find(([k]) => k === d.rarity)[1].toLowerCase()); } else delete it.rarity; }
+    if (!!d.attune !== !!it.attune) { if (d.attune) { it.attune = true; what.push("requires attunement"); } else delete it.attune; }
+    if (g) {
+      const ng = { ...g, extra: [...(g.extra || [])], props: [...(g.props || [])] };
+      const m = Math.max(0, Math.min(3, Number(d.magic) || 0));
+      if (d.magic !== undefined && m !== (Number(g.magic) || 0)) { ng.magic = m; what.push(m ? `+${m}` : "no magic bonus"); }
+      const xd = String(d.xdice || "").trim().toLowerCase();
+      if (w && xd) {
+        if (!/^\d{1,2}d\d{1,3}$/.test(xd)) { toast("Extra damage looks like 1d6 or 2d8."); return; }
+        ng.extra.push({ dice: xd, type: DTYPES.includes(d.xtype) ? d.xtype : "force" });
+        what.push(`+${xd} ${d.xtype} damage`);
+      }
+      if (w && d.prop && PROPS[d.prop]) { ng.props.push(d.prop); what.push(PROPS[d.prop].toLowerCase()); }
+      const gearChanged = ng.magic !== g.magic || ng.extra.length !== (g.extra || []).length || ng.props.length !== (g.props || []).length;
+      if (gearChanged || it.gear.name !== it.name) it.gear = cleanGear({ ...(gearChanged ? ng : it.gear), name: it.name });   // (the sheet's weapon follows: same item, new numbers)
+    }
+    const add = String(d.note || "").trim();
+    if (add) { it.note = `${it.note ? `${it.note}\n\n` : ""}${add}`.slice(0, DESC_MAX); what.push("its description grows"); }
+    const pname = String(d.pname || "").trim(), dormant = !!pname && !!d.dormant;
+    if (pname) {
+      it.powers = cleanPowers([...(it.powers || []), { id: uid(), name: pname, text: d.ptext, uses: d.puses, per: d.pper, hidden: dormant }]);
+      if (!dormant) what.push(`a new power: ${pname}`);
+    }
+    const title = String(d.title || "").trim(), story = String(d.story || "").trim();
+    if (!what.length && !title && !story && !dormant) { toast("Nothing to change yet."); return; }
+    const entries = [];
+    if (what.length || title || story) entries.push({ id: uid(), t: Date.now(), title: title || "Evolved", text: story, what: what.join("; "), hidden: !!d.secret });
+    if (dormant) entries.push({ id: uid(), t: Date.now(), title: `A dormant power: ${pname}`, text: "", hidden: true });   // (a secret the DM keeps until it's revealed)
+    it.hist = cleanHist([...(it.hist || []), ...entries]);
+    dlg.close();
+    changed();
+    toast(`${it.name} evolved${what.length ? `: ${what.join("; ")}` : ""}${dormant ? `${what.length ? "; " : ": "}${pname} sleeps in it (the players can't see it yet)` : ""}.`);
+    itemDialog(owner, it);
+  }, (root) => {
+    root.querySelector("[data-back]").addEventListener("click", () => { dlg.close(); itemDialog(owner, it); });
+  });
 }
 
 /* What a weapon does in this creature's hands, for the builder's preview: "+10 to hit · 1d8+7 slashing + 2d6 radiant". */
@@ -1688,7 +2034,10 @@ function renderParty() {
       box.appendChild(el);
       mountBook(el.querySelector(".book"), store, { canEdit: true, library });
       // hit points live on the token, so the sheet's HP box reads and writes the token directly
-      const charApi = mountChar(el.querySelector(".csheet"), store, { rules: () => state.rules || {}, hp: {
+      const charApi = mountChar(el.querySelector(".csheet"), store, { rules: () => state.rules || {}, name: () => ent(pid0)?.name || "",
+        portrait: { async load() { const r = await fetch(`/api/portrait/${room}/${pid0}`, { cache: "no-store" }); return r.ok ? r.blob() : null; },
+          save: (blob) => call(`portrait/${room}/${pid0}`, { method: "PUT", body: blob, pin }), remove: () => call(`portrait/${room}/${pid0}`, { method: "DELETE", pin }) },
+        hp: {
         get() {   // the token's hit points; if it has none yet, the sheet's own
           const t = ent(pid0), cb = charOf(store.view).combat;
           return t?.hp == null && t?.maxHp == null ? { hp: cb.hp ?? null, maxHp: cb.maxHp ?? null, pending: false } : { hp: t?.hp ?? null, maxHp: t?.maxHp ?? null, pending: false };
@@ -1703,7 +2052,7 @@ function renderParty() {
           return "Saved.";
         },
       } });
-      mountNotes(el.querySelector(".nbody"), store, { canEdit: false });
+      mountNotes(el.querySelector(".nbody"), store, { canEdit: false, name: () => ent(pid0)?.name || "" });
       const over = el.querySelector(".povr");
       bindOpenState(over, partyOpen);
       store.subscribe(() => {
@@ -2164,13 +2513,31 @@ let pendingJoins = [];
 const handledJoins = new Set();
 let lastJoinKey = "";
 
-function renderJoins() {
-  $("#joinList").innerHTML = pendingJoins.length ? pendingJoins.map((j) => `
+/* Open to new players, requests show in the side panel's Join requests card. Closed, that card goes away and requests wait in
+   Settings (with a count on its button). */
+const joinRowsHTML = (empty) => (pendingJoins.length ? pendingJoins.map((j) => `
     <li class="mrow" data-req="${esc(j.reqId)}">
       <span class="mname"><b>${esc(j.charName)}</b> <small>${esc(j.summary)} · played by ${esc(j.acctName)}</small>${j.brings ? `<small class="brings">Brings ${esc(j.brings)}</small>` : ""}</span>
-      <button class="btn small primary" data-act="approve">Accept</button>
-      <button class="btn small" data-act="deny">Decline</button>
-    </li>`).join("") : '<li class="empty">Players with accounts can ask to join with one of their characters. Their request shows up here.</li>';
+      <button class="btn small primary" type="button" data-act="approve">Accept</button>
+      <button class="btn small" type="button" data-act="deny">Decline</button>
+    </li>`).join("") : `<li class="empty">${empty}</li>`);
+function renderJoins() {
+  $("#joinList").innerHTML = joinRowsHTML("Players with accounts can ask to join with one of their characters. Their request shows up here.");
+  const inSet = dlg.open && dlg.querySelector("[data-joinlist]");
+  if (inSet) {
+    inSet.innerHTML = joinRowsHTML("No one is waiting to join.");
+    dlg.querySelector("[data-joincount]").textContent = pendingJoins.length ? `${pendingJoins.length} waiting` : "";
+  }
+  if (state?.joinsClosed) refreshSettingsBadge().catch(() => {});   // (closed: they wait in Settings, counted on its button)
+}
+$("#closeJoins").onclick = () => setJoinsClosed(true);
+function setJoinsClosed(closed) {
+  state.joinsClosed = !!closed;
+  $("#joinCard").hidden = !!closed;
+  changed();
+  toast(closed ? "Closed to new players. Anyone who asks to join waits in Settings, where you can open the campaign again." : "Open to new players: join requests show in the side panel.");
+  updateJoins(pendingJoins);
+  refreshSettingsBadge().catch(() => {});
 }
 
 async function resolveJoin(j, ok) {
@@ -2198,16 +2565,17 @@ async function resolveJoin(j, ok) {
   }
 }
 
-$("#joinList").addEventListener("click", (e) => {
+function onJoinClick(e) {
   const b = e.target.closest("[data-act]");
   const row = e.target.closest("[data-req]");
   const j = b && row && pendingJoins.find((x) => x.reqId === row.dataset.req);
   if (j) resolveJoin(j, b.dataset.act === "approve");
-});
+}
+$("#joinList").addEventListener("click", onJoinClick);
 
 function updateJoins(list) {
   pendingJoins = list.filter((j) => !handledJoins.has(j.reqId));
-  if (state.autoJoin) { for (const j of [...pendingJoins]) resolveJoin(j, true); return; }
+  if (state.autoJoin && !state.joinsClosed) { for (const j of [...pendingJoins]) resolveJoin(j, true); return; }   // (only while open)
   const key = JSON.stringify(pendingJoins.map((j) => j.reqId));
   if (key !== lastJoinKey) { lastJoinKey = key; renderJoins(); }
 }
@@ -2316,10 +2684,11 @@ function renderMoves() {
       <button class="btn small primary" data-act="approve">Approve</button>
       <button class="btn small" data-act="deny">Deny</button>
     </li>`;
-  }).join("") : `<li class="empty">${state.freeExplore ? "No requests right now." : "Players can ask to move on their turn, or any time when Free explore is on."}</li>`;
+  }).join("") : '<li class="empty">No requests right now.</li>';
+  $("#moveCard").hidden = !pendingMoves.length;   // (the card shows only while a player is waiting)
 }
 
-async function resolveMove(req, ok) {
+async function resolveMove(req, ok, { quiet = false } = {}) {
   handledMoves.add(`${req.id}:${req.t}`);
   const e = ent(req.id);
   let feet = 0, oaPath = null;
@@ -2346,7 +2715,7 @@ async function resolveMove(req, ok) {
   if (ok && e && oaPath) checkOA(e.id, oaPath, { dis: !!req.dis });
   refreshOverlays();
   call(`move/${room}/${req.id}`, { method: "DELETE", pin }).catch(() => {});
-  toast(ok ? `${e?.name || "Player"} moved${feet ? ` ${feet} ft` : ""}.` : `Denied ${e?.name || "the"} move.`);
+  if (!quiet) toast(ok ? `${e?.name || "Player"} moved${feet ? ` ${feet} ft` : ""}.` : `Denied ${e?.name || "the"} move.`);
 }
 
 $("#moveList").addEventListener("click", (e) => {
@@ -2360,12 +2729,16 @@ $("#moveList").addEventListener("click", (e) => {
 });
 
 /* Called with the latest list of requests from the server. */
+/* Out of combat with Free explore on, players move their own characters: their moves go straight through. Otherwise (Free explore
+   off, or in combat, where they can only move on their turn) you approve each one, unless "Approve moves automatically" is on in
+   Settings. Either way, a move that ends on someone or goes through a trap or an enemy waits for you. */
 function updateMoves(list) {
   pendingMoves = list.filter((m) => !handledMoves.has(`${m.id}:${m.t}`) && ent(m.id));
-  if (state.autoApprove) {
+  const free = !!state.freeExplore && !state.init?.on;
+  if (free || state.autoApprove) {
     for (const m of [...pendingMoves]) {
       const c = checkMove(m);
-      if (!c.problems.length && !c.crosses.length) resolveMove(m, true);   // anything odd, or going through a trap or an enemy, waits for you
+      if (!c.problems.length && !c.crosses.length) resolveMove(m, true, { quiet: free });   // anything odd, or going through a trap or an enemy, waits for you
     }
   }
   const key = JSON.stringify(pendingMoves.map((m) => [m.id, m.t]));
@@ -2864,6 +3237,8 @@ $("#leave").onclick = () => {
     pullActs();
     setInterval(pullActs, 3000);
     if (VIEW === "combat") enterCombatView();
+    if (VIEW === "dice" || VIEW === "tokens") enterModView(VIEW);
+    relayout();
     const startTab = new URLSearchParams(location.search).get("tab");
     if (VIEW === "full" && startTab && TABS[startTab]) setTab(startTab);
   } catch (err) {
@@ -2894,7 +3269,7 @@ async function loadHomebrew() {
       for (const x of homebrewItems(ch)) {
         const o = x.obj, det = x.kind === "gear" ? gearSummary(o) : x.kind === "race" ? Object.entries(o.custom || {}).filter(([, n]) => n).map(([k, n]) => `${n > 0 ? "+" : ""}${n} ${k.toUpperCase()}`).join(", ")
           : x.kind === "feat" ? `${o.text || "(no description)"}${[].concat(o.picks?.asi || [])[0] ? ` · +1 ${String([].concat(o.picks.asi)[0]).toUpperCase()}` : ""}` : "Typed in by the player: no features are applied for it.";
-        out.push({ pid: e.id, who: e.name, kind: x.kind, key: x.key, label: x.label, st: o.hb ? hbState(o) : ruleOn("homebrew", false) ? "pending" : "approved", note: o.hb?.note || "", det, unstamped: !o.hb });
+        out.push({ pid: e.id, who: e.name, kind: x.kind, key: x.key, label: x.label, st: o.hb ? hbState(o) : ruleOn("homebrew", false) ? "pending" : "approved", note: o.hb?.note || "", det, unstamped: !o.hb, gear: x.kind === "gear" ? o : null, player: e.player || ch.info?.player || "" });
       }
       for (const q of ch.requests || []) {
         if (q.kind === "multiclass") out.push({ pid: e.id, who: e.name, kind: "request", key: `req:${q.id}`, label: `Take ${q.cls}`, st: q.status, note: q.note || "", det: `Without ${prereqText(q.cls) || "the ability scores"}.` });
@@ -2906,6 +3281,11 @@ async function loadHomebrew() {
   return out.sort((a, b) => (a.st === "pending" ? 0 : a.st === "changes" ? 1 : 2) - (b.st === "pending" ? 0 : b.st === "changes" ? 1 : 2));
 }
 /* Record the DM's decision on the player's sheet (approve, veto, or suggest changes with a note). */
+/* The homebrew item library (on the DM's account): approved player homebrew goes in, so future players can pick it. */
+async function addToHomebrewLib(item, by = "") {
+  const camp = (await call(`campdoc/${room}`, { pin }).catch(() => null))?.doc?.campaign?.name || "";
+  return call(`hblib/${room}`, { method: "POST", body: { item, by, from: camp.trim() || `Campaign ${room}` }, pin });
+}
 async function decideHomebrew(pid, key, action, note) {
   for (let tries = 0; tries < 3; tries++) {
     const sh = (await call(`sheet/${room}/${pid}`, { pin })).sheet, ch = sh.char;
@@ -2926,7 +3306,7 @@ async function decideHomebrew(pid, key, action, note) {
 }
 async function refreshSettingsBadge() {
   if (document.hidden || !state?.ents) return;
-  const waiting = (await loadHomebrew()).filter((x) => x.st === "pending").length + heldItems().length;
+  const waiting = (await loadHomebrew()).filter((x) => x.st === "pending").length + heldItems().length + (state.joinsClosed ? pendingJoins.length : 0);
   $("#settingsBtn").textContent = `${state.stage === "s0" ? "Session 0 · " : ""}${waiting ? `Settings (${waiting})` : "Settings"}`;
   $("#settingsBtn").classList.toggle("primary", !!waiting);
 }
@@ -2946,6 +3326,8 @@ function openSettings() {
     </div>`;
   let lastList = [];
   const fill = async (root) => {
+    root.querySelector("[data-joinlist]").innerHTML = joinRowsHTML("No one is waiting to join.");
+    root.querySelector("[data-joincount]").textContent = pendingJoins.length ? `${pendingJoins.length} waiting` : "";
     const box = root.querySelector("[data-hblist]");
     const list = lastList = await loadHomebrew().catch(() => []);
     const waiting = list.filter((x) => x.st === "pending").length;
@@ -2967,6 +3349,17 @@ function openSettings() {
           <div class="atkbtns"><button type="button" class="btn small" data-stage="s0">Back to Session 0</button></div>
           <p class="hint">Back in Session 0, players can pick gear, swap characters, re-roll and send requests again. What's already in your Inventory stays there.</p>`}
       </fieldset>
+      <fieldset class="setgroup"><legend>New players <small data-joincount></small></legend>
+        <label class="check"><input type="radio" name="joins" value="open" ${state.joinsClosed ? "" : "checked"}> Open: players with accounts can ask to join, and their requests show in the side panel</label>
+        <label class="check"><input type="radio" name="joins" value="closed" ${state.joinsClosed ? "checked" : ""}> Closed: the Join requests card goes away. Anyone who still asks waits here for you.</label>
+        <label class="check"><input type="checkbox" data-autojoin ${state.autoJoin ? "checked" : ""} ${state.joinsClosed ? "disabled" : ""}> Accept join requests automatically (only while open)</label>
+        <ul class="setjoins" data-joinlist></ul>
+      </fieldset>
+      <fieldset class="setgroup"><legend>Movement</legend>
+        <label class="check"><input type="checkbox" data-free ${state.freeExplore ? "checked" : ""}> Free explore: out of combat, players move their own characters without asking you</label>
+        <p class="hint">With Free explore off, players ask to move and you approve each move. In combat, players can move only on their turn, and you approve each move. A move that ends on someone, or goes through a trap or an enemy, always waits for you. Free explore is also on the top bar.</p>
+        <label class="check"><input type="checkbox" data-autoapprove ${state.autoApprove ? "checked" : ""}> Approve moves automatically when nothing is in the way (in combat, and with Free explore off)</label>
+      </fieldset>
       <fieldset class="setgroup"><legend>Rules</legend>
         ${RULES.map(([k, label, dflt]) => `<label class="check"><input type="checkbox" data-rule="${k}" ${ruleOn(k, dflt) ? "checked" : ""}> ${esc(label)}</label>`).join("")}
         <p class="hint">Players see these on their sheets. Multiclassing happens when you level a character up (choose the class gaining the level), or on their sheet with "Add a class".</p>
@@ -2982,7 +3375,29 @@ function openSettings() {
       <div class="dlg-actions"><button type="button" class="btn" data-close>Close</button></div>
     </form>`, () => dlg.close(), (root) => {
     fill(root);
+    root.querySelector("[data-joinlist]").addEventListener("click", onJoinClick);
     root.addEventListener("change", async (e) => {
+      if (e.target.name === "joins") {
+        setJoinsClosed(e.target.value === "closed");
+        root.querySelector("[data-autojoin]").disabled = !!state.joinsClosed;
+        fill(root);
+        return;
+      }
+      if (e.target.matches("[data-autojoin]")) {
+        state.autoJoin = e.target.checked;
+        changed();
+        toast(e.target.checked ? "Join requests are accepted automatically while the campaign is open." : "You accept each join request yourself.");
+        updateJoins(pendingJoins);
+        return;
+      }
+      if (e.target.matches("[data-free]")) { setFreeExplore(e.target.checked); return; }
+      if (e.target.matches("[data-autoapprove]")) {
+        state.autoApprove = e.target.checked;
+        changed();
+        toast(e.target.checked ? "Moves with nothing in the way are approved automatically." : "You approve each move yourself.");
+        updateMoves(pendingMoves);
+        return;
+      }
       if (e.target.matches("[data-cap]")) {
         state.rules = { ...(state.rules || {}), itemCap: e.target.value };
         changed();
@@ -3033,6 +3448,10 @@ function openSettings() {
           const it = clone(x.item); it.id = uid(); delete it.held; delete it.use;
           (state.inv[row.dataset.pid] ||= []).push(it); changed();
           toast(`Approved: ${it.name} is in ${ent(row.dataset.pid).name}'s inventory.`);
+        } else if (act === "approve" && x?.gear && x.st !== "approved") {   // a weapon, shield or focus a player made: into the homebrew library too
+          const g = clone(x.gear); delete g.hb; delete g.from; delete g.id;
+          const r = await addToHomebrewLib({ name: g.name || "Homebrew item", gear: g, ...(g.note ? { note: g.note } : {}) }, `${x.player ? `${x.player} (${x.who})` : x.who}`).catch(() => null);
+          toast(r && !r.already ? `Approved. ${g.name} is in your homebrew library now, for future players to pick.` : "Approved.");
         } else toast(act === "approve" ? "Approved." : act === "veto" ? "Vetoed." : "Sent your suggestions.");
       }
       catch (err) { toast(err.message || "That didn't save."); }

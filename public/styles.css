@@ -1099,12 +1099,12 @@ h4.gh small{color:var(--mute);font-weight:400}
 .cbadge{display:inline-block;margin-left:.45rem;background:var(--brass);color:#1b1408;border-radius:99px;font:800 .75rem/1.45 var(--sans,inherit);padding:0 .45rem;vertical-align:.15em}
 /* the side panel */
 .sidehead{display:flex;gap:.35rem;align-items:center;margin:-.15rem 0 -.25rem}
-.side>.card>.card-head{align-items:center}
-.side>.card>.card-head>h2{flex:1;min-width:0;margin:0}
-.side>.card.is-collapsed>:not(.chead){display:none!important}
-.side>.card.is-collapsed{padding-top:.5rem;padding-bottom:.5rem}
-.side>.card.is-collapsed>.card-head{margin-bottom:0}
-.side>.card.flash{animation:colflash 1.5s ease}
+.scol>.card>.card-head{align-items:center}
+.scol>.card>.card-head>h2{flex:1;min-width:0;margin:0}
+.scol>.card.is-collapsed>:not(.chead){display:none!important}
+.scol>.card.is-collapsed{padding-top:.5rem;padding-bottom:.5rem}
+.scol>.card.is-collapsed>.card-head{margin-bottom:0}
+.scol>.card.flash{animation:colflash 1.5s ease}
 .combatwin .ctog,.combatwin .cbadge{display:none}
 .siderail{display:none}
 .app.side-min{grid-template-columns:minmax(0,1fr) 60px}
@@ -1340,3 +1340,139 @@ body[data-pview="sheet"] #fitBtn{display:none!important}
 .tok.gsel.sel{outline-style:solid}
 #stage.boxing{cursor:crosshair}
 #boxSel[aria-pressed="true"]{background:var(--brass);color:var(--brass-ink)}
+
+/* ---------- the side panel's cards, and the first tab when the map is on another screen ----------
+   The cards sit in four column boxes. In the side panel the boxes don't show (display: contents) and the cards stack in one
+   list, in the order below. With the map on another screen, the first tab ("Table") lays the boxes out as columns across the
+   whole width: initiative and tactics, actions and dice, requests and the roll feed, then the tokens as a full-width table. */
+.scol{display:contents}
+.scol[hidden]{display:none}
+#joinCard{order:1}#moveCard{order:2}#initCard{order:3}#initPlaceholder{order:4}#tacCard{order:5}#diceCard{order:6}#dicePh{order:7}
+#feedCard{order:8}#actCard{order:9}#tokCard{order:10}#tokPh{order:11}
+.sidehead,.siderail,.cmdbar{order:0}
+.cmdbar{display:none}
+.outstrip .card-head{margin-bottom:.35rem;flex-wrap:wrap}
+.outstrip .btnrow{margin:0}
+.outstrip .outline{margin:0 0 .45rem;font-weight:700}
+.outstrip .outline small{font-weight:400;color:var(--mute)}
+.app.cmd{grid-template-columns:minmax(0,1fr)}
+.app.cmd .main{display:none}
+.app.cmd .side{border-left:0;background:var(--ink);display:flex;flex-flow:row wrap;align-items:flex-start;align-content:flex-start;gap:1rem;padding:1rem 1.1rem 1.4rem}
+.app.cmd .sidehead,.app.cmd .siderail{display:none}
+.app.cmd .cmdbar{display:flex;flex:1 1 100%;align-items:center;flex-wrap:wrap;gap:.6rem 1rem;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:.75rem 1rem}
+.app.cmd .cmdbar[hidden]{display:none}
+.cmdmsg span{color:var(--mute)}
+.app.cmd .scol{display:flex;flex-direction:column;gap:1rem;min-width:300px}
+.app.cmd .scol[hidden]{display:none}
+.app.cmd .scol[data-col="c1"]{flex:5 1 0}
+.app.cmd .scol[data-col="c2"]{flex:4 1 0}
+.app.cmd .scol[data-col="c3"]{flex:3 1 0}
+.app.cmd .scol[data-col="cb"]{flex:1 1 100%}
+.app.cmd .side .card{background:var(--panel);padding:1rem 1.1rem}
+.app.cmd .side .card[hidden]{display:none}
+.app.cmd #initList,.app.cmd .feed{max-height:none}
+@media (max-width:900px){.app.cmd .scol{flex:1 1 100%!important;min-width:0}}
+
+/* Dice and the roll feed together, and the token list, on a screen of their own (a window, or a tab with ?view=dice / tokens) */
+.poproot>.dicewin,.poproot>.tokwin{flex:1;min-height:0}
+.dicewin{display:grid;grid-template-columns:minmax(300px,440px) minmax(0,1fr);gap:.9rem;padding:.8rem;box-sizing:border-box;height:100%;min-height:0;align-items:start}
+.dicewin>.card,.tokwin>.card{margin:0;overflow:auto;min-height:0;max-height:100%;box-sizing:border-box}
+.dicewin>#feedCard{height:100%}
+.tokwin{padding:.8rem;box-sizing:border-box;height:100%;min-height:0;display:flex;flex-direction:column}
+.tokwin>#tokCard{flex:1}
+.dicewin .ctog,.dicewin .cbadge,.tokwin .ctog{display:none}
+@media (max-width:860px){.dicewin{grid-template-columns:minmax(0,1fr);overflow:auto}.dicewin>#feedCard{height:auto}}
+body[data-view="dice"] .app,body[data-view="tokens"] .app{grid-template-columns:minmax(0,1fr)}
+body[data-view="dice"] .main,body[data-view="dice"] .side,body[data-view="dice"] .tabs,body[data-view="dice"] #popMap,
+body[data-view="tokens"] .main,body[data-view="tokens"] .side,body[data-view="tokens"] .tabs,body[data-view="tokens"] #popMap{display:none}
+body[data-view="dice"] #popMapWrap .splitmore,body[data-view="tokens"] #popMapWrap .splitmore{border-left-width:1px;border-radius:8px}
+body[data-view="dice"] #popMapWrap .smlabel,body[data-view="tokens"] #popMapWrap .smlabel{display:inline}
+#viewHost>.dicewin,#viewHost>.tokwin{height:100%}
+
+/* The token list as a table when it has the room (the first tab, or a screen of its own): type, hit points and armor class. */
+#tokCard{container-type:inline-size}
+.tokhead{display:none}
+.trow .tx{display:none}
+.tbtns{display:contents}
+@container (min-width:640px){
+  #addForm{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .7rem}
+  #addForm .seg,#addForm #objKind,#addForm .addrow{margin:0}
+  #addForm .addrow{flex:1 1 18rem}
+  .tokhead{display:grid;margin-top:.9rem;padding:0 .4rem .3rem;border-bottom:1px solid var(--line);color:var(--mute);font-size:.85rem}
+  .tokhead,.trow{grid-template-columns:1.2rem minmax(9rem,1.6fr) 5.2rem 6.5rem 3rem minmax(0,2.4fr);gap:.6rem;align-items:center}
+  #tokList{margin-top:.2rem!important}
+  .trow{display:grid;border-bottom:1px solid rgba(59,71,96,.55);border-radius:0;padding:.35rem .4rem}
+  .trow+.trow{margin-top:0}
+  .trow .tx{display:block}
+  .trow .ttype{font-size:.9rem;font-weight:700}
+  .trow .thp{justify-self:start}
+  .trow .tac{font-variant-numeric:tabular-nums}
+  .tbtns{display:flex;flex-wrap:wrap;gap:.3rem;justify-content:flex-end;align-items:center}
+}
+.released{position:fixed;inset:0;z-index:999;background:var(--ink);display:flex}
+.setjoins{list-style:none;padding:0;margin:.5rem 0 0}
+.setjoins .empty{color:var(--mute)}
+/* card headers: a long title keeps to one line; the buttons beside it wrap underneath when there's no room */
+.scol>.card>.card-head{flex-wrap:wrap}
+.scol>.card>.card-head>h2{flex:1 0 auto;white-space:nowrap}
+.dicewin>.card>.card-head,.tokwin>.card>.card-head{align-items:center}
+.dicewin>.card>.card-head>h2,.tokwin>.card>.card-head>h2{flex:1;min-width:0;margin:0}
+.dicewin .splitbtn,.tokwin .splitbtn{display:none!important}
+
+/* The character's portrait (Personality and backstory) and the notes panel's bar */
+.pportrait{display:flex;gap:.9rem;align-items:flex-start;margin-bottom:.8rem;flex-wrap:wrap}
+.pframe{width:132px;height:168px;border:2px solid var(--brass);border-radius:10px;background:var(--ink);display:grid;place-items:center;overflow:hidden;flex:0 0 auto;padding:2px}
+.pframe img{width:100%;height:100%;object-fit:cover;border-radius:7px}
+.pframe .hint{text-align:center;padding:.5rem;font-size:.85rem}
+.pbtns{display:flex;flex-direction:column;gap:.45rem;align-items:flex-start;flex:1;min-width:12rem}
+.cgrid.looks{grid-template-columns:repeat(auto-fill,minmax(7.5rem,1fr))}
+.notebar{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-bottom:.5rem}
+.notebar input[type=search]{flex:1 1 9rem;min-width:0;width:auto}
+.notebar .sync{margin-left:auto}
+.notekinds{flex-wrap:wrap;margin-bottom:.4rem}
+.notekinds button{min-height:34px;padding:.2rem .6rem;font-size:.9rem}
+.note .nhead{display:flex;gap:.4rem;align-items:center}
+.note .nhead .ntitle{flex:1;min-width:0}
+.note .nhead select{width:auto;flex:0 0 auto;min-height:36px;padding:.1rem .4rem}
+.note .npin{font-size:1rem;color:var(--mute)}
+.note .nhead .npin[aria-pressed="true"]{color:var(--brass)!important;background:rgba(212,170,92,.16)!important;border-color:var(--brass)!important}
+.note.pinned{border-color:rgba(212,170,92,.55)}
+.note.ro h4 small{color:var(--mute);font-weight:400;font-family:var(--sans,inherit);font-size:.8rem;margin-left:.3rem}
+.pmate .pmpic{float:right;width:64px;height:80px;object-fit:cover;border-radius:8px;border:1px solid var(--brass);margin:0 0 .3rem .6rem}
+
+/* An item's powers and story (evolving gear) */
+.ipowers{display:grid;gap:.25rem;margin-top:.3rem}
+.pwlist{list-style:none;margin:0;padding:0;display:grid;gap:.35rem}
+.ipower{display:grid;gap:.15rem;padding:.35rem .5rem;border-left:3px solid var(--brass);background:rgba(212,170,92,.07);border-radius:0 8px 8px 0}
+.ipower b{color:var(--brass)}
+.ipower.dormant{border-left-style:dashed;opacity:.85;background:rgba(152,164,188,.07)}
+.ipower.dormant b{color:var(--mute)}
+.dormtag{color:var(--mute);font-style:italic}
+.iuses{color:var(--text);font-weight:700}
+.ptext{color:var(--text);font-size:.92rem;white-space:pre-wrap}
+.pwbtns{display:flex;gap:.3rem;flex-wrap:wrap;margin-top:.2rem}
+.istory summary{cursor:pointer;color:var(--mute);font-size:.9rem}
+.istory ul{list-style:none;margin:.3rem 0 0;padding:0 0 0 .6rem;border-left:1px solid var(--line);display:grid;gap:.35rem}
+.ihist{display:grid;gap:.1rem}
+.ihist.dormant{opacity:.7}
+.pwhat{color:var(--mute)}
+.ipwtag{color:var(--brass)}
+.pwfield .lbl{display:block;font-weight:700;margin-bottom:.3rem}
+.evolveform .setgroup{margin:.6rem 0}
+
+/* The DM's Notes tab */
+#paneNotes{overflow:auto}
+.dnwrap{max-width:980px;margin:0 auto;padding:1rem 1.2rem 2rem}
+.dnlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:.8rem;align-items:start}
+.dnlist .empty{grid-column:1/-1}
+.dnote{margin:0}
+.dnmeta{display:flex;gap:.4rem;flex-wrap:wrap}
+.dnmeta select{width:auto;min-height:34px;padding:.1rem .4rem}
+.dnmeta input{flex:1 1 10rem;min-width:0;min-height:34px}
+.dnote.st-ready{border-color:rgba(108,192,139,.6)}
+.dnote.st-used{opacity:.7}
+.dnwrap select[data-status]{width:auto;min-height:36px}
+.ipowers,.ipower,.ipowers .ptext,.ipowers .pwhat,.istory{display:block!important}
+.ipower{padding:.35rem .55rem!important}
+.ipower .ptext{margin-top:.1rem}
+.pitems .ipowers{flex-basis:100%}

@@ -1,5 +1,6 @@
 import { call, esc, uid } from "./common.js";
 import { blankChar } from "./charsheet.js";
+import { NOTE_KINDS, openNotesDoc } from "./chardoc.js";
 
 /* A character sheet holds notes, spell slots and known spells.
    SheetStore keeps a server copy (base) plus a queue of edits (ops). The screen shows base + ops,
@@ -331,45 +332,80 @@ export function mountBook(root, store, { canEdit = true, library = null, onCast 
 }
 
 /* ---------- notes ---------- */
-export function mountNotes(root, store, { canEdit = true } = {}) {
+/* Notes: each one has a title, text and a kind (people, places, clues, quests, loot), and can be pinned to the top. Search and
+   the kind buttons narrow the list; "Save as PDF" makes a document of them all, pinned first, then by kind.
+   name(): whose notes (for the document's title). */
+export function mountNotes(root, store, { canEdit = true, name = null } = {}) {
+  let q = "", kind = "all";
+  root.innerHTML = `
+    <div class="notebar">
+      ${canEdit ? '<button class="btn small primary" type="button" data-act="add">Add note</button>' : ""}
+      <input type="search" data-q placeholder="Search notes" aria-label="Search notes">
+      <button class="btn small" type="button" data-act="pdf" title="A document of every note, pinned first, then by kind">Save as PDF</button>
+      ${canEdit ? `<span class="sync" data-status>${STATUS[store.status]}</span>` : ""}
+    </div>
+    <div class="seg notekinds" role="group" aria-label="Show">${[["all", "All"], ...NOTE_KINDS].map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${k === "all"}">${l || "General"}</button>`).join("")}</div>
+    ${canEdit ? '<p class="hint" style="margin:.2rem 0 .5rem">Your DM can read these.</p>' : ""}
+    <div data-notes></div>`;
+  const listEl = root.querySelector("[data-notes]");
+  const kindSel = (n) => `<select data-f="kind" aria-label="Kind of note">${NOTE_KINDS.map(([k, l]) => `<option value="${k}" ${(n.kind || "") === k ? "selected" : ""}>${l || "General"}</option>`).join("")}</select>`;
   function render(force) {
-    if (!force && typingIn(root)) return;
-    const notes = store.view.notes;
-    const list = notes.map((n) => canEdit
-      ? `<article class="note" data-id="${n.id}">
-          <input type="text" class="ntitle" data-f="title" value="${esc(n.title)}" placeholder="Title" maxlength="80" aria-label="Note title">
+    if (!force && typingIn(listEl)) return;
+    const all = store.view.notes || [], needle = q.trim().toLowerCase();
+    const shown = all.filter((n) => (kind === "all" || (n.kind || "") === kind) && (!needle || `${n.title} ${n.body}`.toLowerCase().includes(needle)))
+      .sort((x, y) => (y.pin ? 1 : 0) - (x.pin ? 1 : 0));   // (pinned first; otherwise newest first, as they were added)
+    const list = shown.map((n) => canEdit
+      ? `<article class="note ${n.pin ? "pinned" : ""}" data-id="${n.id}">
+          <div class="nhead"><input type="text" class="ntitle" data-f="title" value="${esc(n.title)}" placeholder="Title" maxlength="80" aria-label="Note title">
+            ${kindSel(n)}<button class="btn small ghost npin" type="button" data-act="pin" aria-pressed="${!!n.pin}" title="${n.pin ? "Unpin" : "Pin to the top"}" aria-label="${n.pin ? "Unpin" : "Pin"} ${esc(n.title || "this note")}">★</button></div>
           <textarea class="nbody" data-f="body" rows="4" maxlength="6000" placeholder="Write here…" aria-label="Note text">${esc(n.body)}</textarea>
-          <button class="btn small ghost danger" data-act="del">Delete</button>
+          <button class="btn small ghost danger" type="button" data-act="del">Delete</button>
         </article>`
-      : `<article class="note ro"><h4>${esc(n.title || "Untitled")}</h4><p>${esc(n.body)}</p></article>`).join("");
-    root.innerHTML = `
-      ${canEdit ? `<div class="bookhead"><span class="hint">Your DM can read these.</span><span class="sync" data-status>${STATUS[store.status]}</span></div>
-      <button class="btn small primary" data-act="add" style="margin-bottom:.6rem">Add note</button>` : ""}
-      ${list || `<p class="empty">${canEdit ? "No notes yet. Add one for clues, names and plans." : "No notes yet."}</p>`}`;
+      : `<article class="note ro ${n.pin ? "pinned" : ""}"><h4>${n.pin ? "★ " : ""}${esc(n.title || "Untitled")} <small>${esc((NOTE_KINDS.find(([k]) => k === (n.kind || "")) || ["", "General"])[1])}</small></h4><p>${esc(n.body)}</p></article>`).join("");
+    listEl.innerHTML = list || `<p class="empty">${all.length ? "No notes match." : canEdit ? "No notes yet. Add one for clues, names and plans." : "No notes yet."}</p>`;
   }
 
   store.subscribe(() => {
     const s = root.querySelector("[data-status]");
-    if (typingIn(root) && s) s.textContent = STATUS[store.status];
-    else render();
+    if (s) s.textContent = STATUS[store.status];
+    if (!typingIn(listEl)) render();
   });
 
   root.addEventListener("input", (e) => {
+    if (e.target.matches("[data-q]")) { q = e.target.value; render(true); return; }
     const f = e.target.dataset.f;
-    if (!f || !canEdit) return;
+    if (!f || f === "kind" || !canEdit) return;
     const id = e.target.closest("[data-id]").dataset.id;
     const v = e.target.value;
     store.mutate((d) => { const n = d.notes.find((x) => x.id === id); if (n) n[f] = v; }, { key: `${id}:${f}`, delay: 700 });
   });
+  root.addEventListener("change", (e) => {
+    if (e.target.dataset.f !== "kind" || !canEdit) return;
+    const id = e.target.closest("[data-id]").dataset.id, v = e.target.value;
+    store.mutate((d) => { const n = d.notes.find((x) => x.id === id); if (n) n.kind = v; });
+    render(true);
+  });
 
   root.addEventListener("click", (e) => {
+    const kb = e.target.closest("[data-kind]");
+    if (kb) { kind = kb.dataset.kind; root.querySelectorAll("[data-kind]").forEach((x) => x.setAttribute("aria-pressed", x === kb)); render(true); return; }
     const b = e.target.closest("[data-act]");
-    if (!b || !canEdit) return;
+    if (!b) return;
+    if (b.dataset.act === "pdf") {
+      const who = (typeof name === "function" ? name() : name) || "";
+      if (!openNotesDoc({ name: who, notes: store.view.notes || [] })) alert("The document didn't open. Allow pop-ups for this site, then try again.");
+      return;
+    }
+    if (!canEdit) return;
     if (b.dataset.act === "add") {
       const id = uid();
-      store.mutate((d) => { d.notes.unshift({ id, title: "", body: "" }); });
+      store.mutate((d) => { d.notes.unshift({ id, title: "", body: "", kind: kind === "all" ? "" : kind }); });
       render(true);
-      root.querySelector(`[data-id="${id}"] .ntitle`)?.focus();
+      listEl.querySelector(`[data-id="${id}"] .ntitle`)?.focus();
+    } else if (b.dataset.act === "pin") {
+      const id = b.closest("[data-id]").dataset.id;
+      store.mutate((d) => { const n = d.notes.find((x) => x.id === id); if (n) { if (n.pin) delete n.pin; else n.pin = true; } });
+      render(true);
     } else if (b.dataset.act === "del") {
       if (!confirm("Delete this note?")) return;
       const id = b.closest("[data-id]").dataset.id;

@@ -14,6 +14,7 @@ import { RACES, RACE_GROUPS, ABK, ABIL_NAMES, SKILL_NAMES, raceView, effAbilitie
 import { CLASS_LIST, SUBCLASSES, classNamed, subclassNamed } from "./subclasses.js";
 import { esc, uid } from "./common.js";
 import { rand, rollExpr, describe } from "./dice.js";
+import { shrinkPortrait, blobToDataUrl, openCharacterDoc } from "./chardoc.js";
 
 /* Character sheet (5th edition layout). Everything is saved through the same SheetStore as the
    spells and notes. Modifiers, saves, skills and spell numbers are worked out from what's typed. */
@@ -30,7 +31,8 @@ const PROF_LABEL = ["not proficient", "proficient", "expertise"];
 const PROF_MARK = ["○", "●", "◉"];
 
 export const blankChar = () => ({
-  info: { class: "", subclass: "", race: "", background: "", alignment: "", player: "", xp: "", level: 1 },
+  info: { class: "", subclass: "", race: "", background: "", alignment: "", player: "", xp: "", level: 1, portrait: "" },
+  look: { age: "", height: "", weight: "", eyes: "", hair: "", skin: "" },
   race: { id: "", picks: {}, custom: {} },
   gear: [],
   items: [],   // the character's own equipment, before a campaign (in a campaign, the DM's inventory holds it)
@@ -42,7 +44,7 @@ export const blankChar = () => ({
   combat: { ac: 10, acMode: "", speed: "30 ft", initMisc: 0, hitDice: "", deathS: 0, deathF: 0, inspiration: false, tempHp: 0, hp: null, maxHp: null },
   cast: "",
   attacks: [],
-  text: { features: "", profs: "", traits: "", ideals: "", bonds: "", flaws: "", backstory: "" },
+  text: { features: "", profs: "", traits: "", ideals: "", bonds: "", flaws: "", backstory: "", appearance: "", quote: "", allies: "" },
   coins: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 },
 });
 
@@ -149,7 +151,9 @@ const STATUS = { saved: "Saved", saving: "Saving…", error: "Offline, retrying�
    Session 0: status() also says { s0: true }).
    stage(): the character's campaign: "s0" (Session 0: requests to the DM, re-rolling ability scores), "live", or "" (not in one).
    pickItem(onPick): opens the item library to attach an item to a Session 0 request. */
-export function mountChar(root, store, { hp = null, onRoll = null, onUse = null, rules = null, equipment = null, stage = null, pickItem = null } = {}) {
+/* portrait (optional): { load() -> Blob or null, save(blob), remove() }: where the character's picture is kept (the account's
+   own page, or the table). name(): the character's name, for the character document. */
+export function mountChar(root, store, { hp = null, onRoll = null, onUse = null, rules = null, equipment = null, stage = null, pickItem = null, portrait = null, name = null } = {}) {
   const stageNow = () => (typeof stage === "function" ? stage() : stage) || "";
   const rulesNow = () => (typeof rules === "function" ? rules() : rules) || null;   // the campaign's rules (multiclassing...), if this is in a campaign
   /* Where a piece of homebrew stands with the DM (nothing is shown when approvals are off and it was never sent). */
@@ -458,11 +462,24 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
 
     const feats = `${area("Features and traits", "text.features", c.text.features, 6, 3000)}
       ${area("Proficiencies and languages", "text.profs", c.text.profs, 4, 1500)}`;
-    const story = `${area("Personality traits", "text.traits", c.text.traits, 2, 600)}
+    const story = `${portrait ? `<div class="pportrait">
+        <div class="pframe" data-picframe>${c.info.portrait ? '<img data-picimg alt="Your character\'s portrait">' : '<span class="hint">No portrait yet</span>'}</div>
+        <div class="pbtns"><button type="button" class="btn small" data-act="pic">${c.info.portrait ? "Change portrait" : "Add a portrait"}</button>
+          ${c.info.portrait ? '<button type="button" class="btn small ghost" data-act="picdel">Remove</button>' : ""}
+          <input type="file" accept="image/*" data-picfile hidden>
+          <small class="hint">A drawing or photo of your character. Everyone at your table can see it.</small></div>
+      </div>` : ""}
+      ${text("In their own words", "text.quote", c.text.quote, 'maxlength="240" placeholder="A line they would say"')}
+      <div class="cgrid looks">${[["age", "Age"], ["height", "Height"], ["weight", "Weight"], ["eyes", "Eyes"], ["hair", "Hair"], ["skin", "Skin"]].map(([k, l]) => text(l, `look.${k}`, c.look[k], 'maxlength="40"')).join("")}</div>
+      ${area("Appearance", "text.appearance", c.text.appearance, 3, 1500)}
+      ${area("Personality traits", "text.traits", c.text.traits, 2, 600)}
       ${area("Ideals", "text.ideals", c.text.ideals, 2, 600)}
       ${area("Bonds", "text.bonds", c.text.bonds, 2, 600)}
       ${area("Flaws", "text.flaws", c.text.flaws, 2, 600)}
-      ${area("Backstory", "text.backstory", c.text.backstory, 6, 4000)}`;
+      ${area("Backstory", "text.backstory", c.text.backstory, 8, 12000)}
+      ${area("Allies and organizations", "text.allies", c.text.allies, 3, 1500)}
+      <div class="atkbtns"><button type="button" class="btn primary" data-act="chardoc">Character document (PDF)</button></div>
+      <p class="hint">A page with ${portrait ? "your portrait, " : ""}appearance, personality, backstory and a few key numbers, laid out for paper. Save it as a PDF from there.</p>`;
     const coins = `<div class="cgrid coins">${["cp", "sp", "ep", "gp", "pp"].map((k) =>
       number(k.toUpperCase(), "coins." + k, c.coins[k], 0, 9999999)).join("")}</div>`;
     /* the character's own equipment (only on their own page): from the item library, or typed in, until they join a campaign */
@@ -533,6 +550,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
       ${equip}
       ${section("coins", "Coins", coins)}`;
     updateDerived();
+    if (portrait && c.info.portrait) queueMicrotask(showPortrait);   // (the picture, in the newly drawn sheet)
   }
 
   function updateDerived() {
@@ -954,6 +972,9 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
     const b = e.target.closest("[data-act]");
     if (!b) return;
     const act = b.dataset.act;
+    if (act === "pic") { root.querySelector("[data-picfile]")?.click(); return; }
+    if (act === "picdel") { removePortrait(); return; }
+    if (act === "chardoc") { characterDoc(); return; }
     if (act === "fdel" || act === "fhp") { featAct(act, b); return; }
     if (act === "mcdel" || act === "mcask") { classListAct(act, b); return; }
     if (["ruse", "rback", "rspend", "rheal", "rage", "srest", "lrest", "wind", "sneak", "smite"].includes(act)) { classAct(act, b); return; }
@@ -1119,6 +1140,60 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
     if (wasOpen) fresh.querySelector(".hpset").open = true;
   }
 
+  /* ----- the portrait and the character document ----- */
+  let picUrl = "", picFor = "";
+  async function showPortrait() {   // (after each draw: the picture, for the version the sheet says)
+    const img = root.querySelector("[data-picimg]"), v = charOf(store.view).info.portrait;
+    if (!img || !portrait || !v) return;
+    if (picFor !== v) {
+      picFor = v;
+      try { const blob = await portrait.load(); if (picUrl) URL.revokeObjectURL(picUrl); picUrl = blob ? URL.createObjectURL(blob) : ""; } catch { picUrl = ""; }
+    }
+    const now = root.querySelector("[data-picimg]");
+    if (now && picUrl && now.src !== picUrl) now.src = picUrl;
+  }
+  root.addEventListener("change", async (e) => {
+    if (!e.target.matches?.("[data-picfile]") || !portrait) return;
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    try {
+      tell("Uploading your portrait…");
+      await portrait.save(await shrinkPortrait(f));
+      store.mutate((d) => { charOf(d).info.portrait = String(Date.now()); });
+      open.add("story");
+      render(true);
+      tell("Portrait saved.");
+    } catch (err) { tell(err.message || "The portrait didn't upload."); }
+  });
+  async function removePortrait() {
+    if (!portrait || !confirm("Remove this portrait?")) return;
+    try {
+      await portrait.remove();
+      store.mutate((d) => { charOf(d).info.portrait = ""; });
+      render(true);
+      tell("Portrait removed.");
+    } catch (err) { tell(err.message || "That didn't work."); }
+  }
+  function characterDoc() {
+    const c = charOf(store.view), eff = effAbilities(c), lvl = totalLevel(c) || Number(c.info.level) || 1;
+    const hpNow = hp?.get?.() || {};
+    const w = openCharacterDoc(async () => {
+      let pic = "";
+      if (portrait && c.info.portrait) { try { const b = await portrait.load(); if (b) pic = await blobToDataUrl(b); } catch { /* no picture, then */ } }
+      return {
+        who: { name: (typeof name === "function" ? name() : name) || "", level: lvl, race: raceView(c)?.name || c.info.race, classes: whoText(c), background: c.info.background, alignment: c.info.alignment, player: c.info.player },
+        c, portrait: pic,
+        facts: { abilities: eff, ac: acOf(c).ac, maxHp: hpNow.maxHp ?? c.combat.maxHp ?? "", speed: c.combat.speed, prof: profBonus(lvl), passive: passiveOf(c),
+          feats: (c.feats || []).map((f) => (f.fid === "custom" ? f.name : featById(f.fid)?.name)).filter(Boolean),
+          gear: (c.gear || []).map((g) => g.name).filter(Boolean) },
+      };
+    });
+    if (!w) tell("The document didn't open. Allow pop-ups for this site, then try again.");
+  }
+  store.subscribe(() => { queueMicrotask(showPortrait); });
+
   render(true);
+  showPortrait();
   return { refresh, redraw: () => render() };
 }

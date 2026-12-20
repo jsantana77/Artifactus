@@ -80,7 +80,7 @@ import { cleanFeats, featTotals } from "../../public/feats.js";
 import { classEffects, cleanCls } from "../../public/classfeatures.js";
 import { cleanClasses } from "../../public/multiclass.js";
 import { cleanHb, cleanRequests, protectHomebrew, hbActive } from "../../public/homebrew.js";
-import { withGear, plainStats, hasGearAttacks, shieldBonus, COINS, cleanItemList, overCap } from "../../public/npcgear.js";
+import { withGear, plainStats, hasGearAttacks, shieldBonus, COINS, cleanItemList, overCap, itemForPlayers } from "../../public/npcgear.js";
 import { getStore } from "@netlify/blobs";
 import { parseDefenses, classifySpell, resolveAction, summarize, pcFromSheet, parseBonus, parseDamageText, parseAc, parseSaveList, modOf } from "../../public/actionrules.js";
 
@@ -132,13 +132,14 @@ function publicView(s) {
       const { pdc, prange, pauto, noticed, ...rest } = e;   // the DM's Perception notes
       return e.type === "pc" ? rest : { ...rest, hp: null, maxHp: null, initMod: undefined, cid: undefined, ac: undefined };   // players don't see enemy HP, initiative bonuses, or which library entry a token came from
     });
-  const inv = { stash: s.inv?.stash || [] };
-  for (const e of ents) if (e.type === "pc") inv[e.id] = s.inv?.[e.id] || [];
+  const forPlayers = (list) => (Array.isArray(list) ? list : []).map(itemForPlayers);   // (an item's dormant powers stay with the DM)
+  const inv = { stash: forPlayers(s.inv?.stash) };
+  for (const e of ents) if (e.type === "pc") inv[e.id] = forPlayers(s.inv?.[e.id]);
   const init = s.init || {};
   // An NPC's shop the DM has opened: everything it isn't using itself is for sale. (Other NPC and enemy inventories stay hidden.)
   const shopView = (Array.isArray(s.shops) ? s.shops : []).map((id) => {
     const e = (s.ents || []).find((x) => x.id === id && x.type !== "pc");
-    return e ? { id, name: e.name, items: (s.inv?.[id] || []).filter((it) => it && typeof it === "object" && it.use !== true).map(({ use, ...it }) => it) } : null;
+    return e ? { id, name: e.name, items: (s.inv?.[id] || []).filter((it) => it && typeof it === "object" && it.use !== true).map(({ use, ...it }) => itemForPlayers(it)) } : null;
   }).filter(Boolean);
   return {
     ...s,
@@ -248,7 +249,9 @@ function cleanChar(c) {
     info: {
       class: mcl.length ? mcl[0].cls : str(info.class, 40), subclass: mcl.length ? mcl[0].sub : str(info.subclass, 60), race: str(info.race, 40), background: str(info.background, 40),
       alignment: str(info.alignment, 40), player: str(info.player, 40), xp: str(info.xp, 20), level: mcl.length ? Math.min(20, mcl.reduce((t, e) => t + e.level, 0)) : num(info.level, 1, 20, 1),
+      portrait: str(info.portrait, 20),   // (when the portrait last changed: the picture itself is its own file, pic/<where the sheet lives>)
     },
+    look: Object.fromEntries(LOOKS.map((k) => [k, str(c.look?.[k], 40)])),
     abilities, saves, skills,
     combat: {
       ac: num(cb.ac, 0, 40, 10), acMode: ["auto", "typed"].includes(cb.acMode) ? cb.acMode : "", speed: cb.speed === undefined ? "30 ft" : str(cb.speed, 30), initMisc: num(cb.initMisc, -10, 20, 0),
@@ -261,7 +264,8 @@ function cleanChar(c) {
       .map((a) => ({ id: cleanId(a?.id) || rid(), name: str(a?.name, 40), bonus: str(a?.bonus, 10), damage: str(a?.damage, 40) })),
     text: {
       features: str(tx.features, 3000), profs: str(tx.profs, 1500), traits: str(tx.traits, 600), ideals: str(tx.ideals, 600),
-      bonds: str(tx.bonds, 600), flaws: str(tx.flaws, 600), backstory: str(tx.backstory, 4000),
+      bonds: str(tx.bonds, 600), flaws: str(tx.flaws, 600), backstory: str(tx.backstory, 12000),
+      appearance: str(tx.appearance, 1500), quote: str(tx.quote, 240), allies: str(tx.allies, 1500),
     },
     coins: { cp: num(co.cp, 0, 9999999, 0), sp: num(co.sp, 0, 9999999, 0), ep: num(co.ep, 0, 9999999, 0), gp: num(co.gp, 0, 9999999, 0), pp: num(co.pp, 0, 9999999, 0) },
   };
@@ -272,10 +276,12 @@ const blankSheet = () => ({ rev: 0, notes: [], slots: {}, spells: [], char: clea
 const readSheet = (raw) => (raw ? { ...cleanSheet(raw), rev: raw.rev || 0 } : blankSheet());
 const str = (v, n) => String(v ?? "").slice(0, n);
 const int = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(Number(v)) || 0));
+const LOOKS = ["age", "height", "weight", "eyes", "hair", "skin"];
+const NOTE_KINDS = ["people", "places", "clues", "quests", "loot"];
 function cleanSheet(s) {
   const id = (v) => cleanId(v) || Math.random().toString(36).slice(2, 9);
-  const notes = (Array.isArray(s.notes) ? s.notes : []).slice(0, 30)
-    .map((n) => ({ id: id(n?.id), title: str(n?.title, 80), body: str(n?.body, 6000) }));
+  const notes = (Array.isArray(s.notes) ? s.notes : []).slice(0, 60)
+    .map((n) => ({ id: id(n?.id), title: str(n?.title, 80), body: str(n?.body, 6000), kind: NOTE_KINDS.includes(n?.kind) ? n.kind : "", ...(n?.pin ? { pin: true } : {}) }));
   const slots = {};
   for (let l = 1; l <= 9; l++) {
     const x = s.slots?.[l];
@@ -414,8 +420,8 @@ async function acctFromToken(store, token) {
   return a && (await acctToken(a)) === `${id}.${sig}` ? a : null;
 }
 async function purgeRoom(store, room) {
-  const kinds = ["state", "map", "fog", "thumb", "img", "pano", "panothumb", "sub", "pcu", "mvreq", "pings", "roll", "sheet", "login", "lib", "camp", "bestiary", "locs", "own", "joinreq", "buyreq", "meta"];
-  for (const k of kinds) {
+  const kinds = ["state", "map", "fog", "thumb", "img", "pano", "panothumb", "sub", "pcu", "mvreq", "pings", "roll", "sheet", "login", "lib", "camp", "bestiary", "locs", "own", "joinreq", "buyreq", "dmnotes", "meta"];
+  for (const k of [...kinds, "pic/sheet"]) {   // (pic/sheet/ROOM/...: portraits of characters kept with the table)
     const { blobs } = await store.list({ prefix: `${k}/${room}` });
     await Promise.all(blobs.map((b) => store.delete(b.key)));
   }
@@ -587,6 +593,43 @@ function cleanLocs(d) {
 }
 
 /* Serves a stored file. Videos need "range" support (asking for part of the file): iPhones won't play a video without it. */
+/* The DM's homebrew item library (per DM account): items players made that the DM approved, and anything the DM adds to it.
+   Players in that DM's campaigns can pick from it in Session 0. hblib/<account> = { rev, items: [{ ...item, by, from, t }] } */
+const HB_MAX = 300;
+const hbKey = (s) => `${s.name.toLowerCase()}|${JSON.stringify(s.gear ? { ...s.gear, id: "", from: "" } : null)}|${s.note || ""}`;
+async function hbLibOf(store, acctId) {
+  const d = await store.get(`hblib/${acctId}`, { type: "json" });
+  return { rev: d?.rev || 0, items: Array.isArray(d?.items) ? d.items : [] };
+}
+async function hbAdd(store, acctId, raw, by, from) {
+  const it = cleanItemList([raw])[0];
+  if (!it) return { error: "That item needs a name." };
+  delete it.held; delete it.use;
+  const lib = await hbLibOf(store, acctId), key = hbKey(it);
+  if (lib.items.some((x) => hbKey(x) === key)) return { ok: true, already: true };
+  if (lib.items.length >= HB_MAX) return { error: `The homebrew library holds ${HB_MAX} items. Remove some first.` };
+  lib.items.push({ ...it, by: String(by || "").slice(0, 80), from: String(from || "").slice(0, 80), t: Date.now() });
+  await store.setJSON(`hblib/${acctId}`, { rev: lib.rev + 1, items: lib.items });
+  return { ok: true, id: it.id };
+}
+const MAX_PORTRAIT = 400 * 1024;
+async function portraitFile(req, store, key) {
+  if (req.method === "GET") {
+    const r = await store.getWithMetadata(key, { type: "arrayBuffer" });
+    if (!r) return fail(404, "No portrait.");
+    return fileResponse(req, r, "image/jpeg");
+  }
+  if (req.method === "PUT") {
+    const type = req.headers.get("content-type") || "";
+    if (!/^image\/(jpeg|png|webp)/.test(type)) return fail(400, "A portrait must be a JPEG, PNG or WebP picture.");
+    const buf = await req.arrayBuffer();
+    if (buf.byteLength > MAX_PORTRAIT) return fail(413, "That picture is too large.");
+    await store.set(key, buf, { metadata: { type } });
+    return reply({ ok: true });
+  }
+  if (req.method === "DELETE") { await store.delete(key); return reply({ ok: true }); }
+  return fail(405, "Not allowed.");
+}
 function fileResponse(req, r, fallbackType) {
   const data = r.data, total = data.byteLength;
   const base = { "content-type": r.metadata?.type || fallbackType, "accept-ranges": "bytes", "cache-control": "private, max-age=31536000, immutable" };
@@ -743,7 +786,7 @@ export default async (req) => {
 
     if (route === "account") {
       const sub = rawRoom;
-      const body = req.method === "POST" || req.method === "PUT" ? await req.json().catch(() => ({})) : {};
+      const body = sub !== "portrait" && (req.method === "POST" || req.method === "PUT") ? await req.json().catch(() => ({})) : {};   // (a portrait is a picture, not JSON)
       const WINDOW_MS = 10 * 60 * 1000;
 
       if (sub === "register" && req.method === "POST") {
@@ -871,8 +914,15 @@ export default async (req) => {
         a.characters = a.characters.filter((x) => x.id !== id);
         a.playing = a.playing.filter((p) => p.charId !== id);
         await store.delete(charKey(id));
+        await store.delete(`pic/${charKey(id)}`).catch(() => {});
         await store.setJSON(acctKey(a.id), a);
         return reply({ ok: true });
+      }
+      // A character's portrait (for its character document), kept beside its sheet so it follows it into campaigns.
+      if (sub === "portrait") {
+        const id = cleanId(rawId);
+        if (!a.characters.some((x) => x.id === id)) return fail(404, "You don't have a character with that id.");
+        return portraitFile(req, store, `pic/${charKey(id)}`);
       }
       if (sub === "char" && (req.method === "GET" || req.method === "PUT")) {
         const id = cleanId(rawId);
@@ -907,7 +957,8 @@ export default async (req) => {
         await store.setJSON(`joinreq/${code}/${reqId}`, { reqId, acct: a.id, acctName: a.name, charId: c.id, charName: c.name, summary: summaryOf(cdoc), brings, t: Date.now() });
         a.playing.push({ code, charId: c.id, status: "pending", t: Date.now() });
         await store.setJSON(acctKey(a.id), a);
-        return reply({ ok: true });
+        const closed = !!(await store.get(`state/${code}`, { type: "json" }))?.joinsClosed;   // (closed to new players: it waits in the DM's settings)
+        return reply({ ok: true, ...(closed ? { closed: true } : {}) });
       }
       // Session 0: play a different one of your characters in a campaign, in the same seat, without a new join request.
       if (sub === "swap" && req.method === "POST") {
@@ -1395,6 +1446,64 @@ export default async (req) => {
       return reply(readFeed(keys, room, FEED_MAX));
     }
 
+    // The DM's own notes for this campaign (the Notes tab: puzzles, plot points, challenges...). Never sent to players.
+    if (route === "dmnotes" && (req.method === "GET" || req.method === "PUT")) {
+      const denied = await dmOnly();
+      if (denied) return denied;
+      const cur = (await store.get(`dmnotes/${room}`, { type: "json" })) || { rev: 0, notes: [] };
+      if (req.method === "GET") return reply(cur);
+      const text = await req.text();
+      if (text.length > 1500000) return fail(413, "Your notes are too long to save in one go. Move some into the Campaign tab, or delete old ones.");
+      let body;
+      try { body = JSON.parse(text); } catch { return fail(400, "Bad data."); }
+      if (Number(body.rev || 0) !== (cur.rev || 0)) return reply({ error: "Changed elsewhere.", current: cur }, 409);
+      const KINDS = ["puzzle", "plot", "challenge", "encounter", "npc", "place", "loot"], STATUS = ["idea", "ready", "used"];
+      const notes = (Array.isArray(body.notes) ? body.notes : []).slice(0, 300).filter((n) => n && typeof n === "object").map((n) => ({
+        id: cleanId(n.id) || Math.random().toString(36).slice(2, 10), title: str(n.title, 100), body: str(n.body, 8000),
+        kind: KINDS.includes(n.kind) ? n.kind : "", status: STATUS.includes(n.status) ? n.status : "idea", session: str(n.session, 60),
+        ...(n.pin ? { pin: true } : {}), t: Math.max(0, Math.round(Number(n.t)) || 0) }));
+      const out = { rev: (cur.rev || 0) + 1, notes };
+      await store.setJSON(`dmnotes/${room}`, out);
+      return reply({ rev: out.rev });
+    }
+
+    // The homebrew item library of this campaign's DM: anyone at the table can read it (players pick from it in Session 0);
+    // the DM adds to it (an approved homebrew item, or any item) and removes from it.
+    if (route === "hblib") {
+      const tmeta = await store.get(`meta/${room}`, { type: "json" });
+      const owners = Array.isArray(tmeta?.owners) ? tmeta.owners : [];
+      if (req.method === "GET") {
+        const seen = new Set(), items = [];
+        for (const o of owners) for (const it of (await hbLibOf(store, o)).items) { const k = hbKey(it); if (!seen.has(k)) { seen.add(k); items.push(it); } }
+        return reply({ items, account: owners.length > 0 });
+      }
+      const denied = await dmOnly();
+      if (denied) return denied;
+      if (!owners.length) return fail(409, "Only campaigns on a DM account have a homebrew library.");
+      if (req.method === "POST") {
+        const b = await req.json().catch(() => ({}));
+        const r = await hbAdd(store, owners[0], b.item, b.by, b.from);
+        return r.error ? fail(400, r.error) : reply(r);
+      }
+      if (req.method === "DELETE" && rawId) {
+        const id = cleanId(rawId);
+        for (const o of owners) {
+          const lib = await hbLibOf(store, o), left = lib.items.filter((x) => x.id !== id);
+          if (left.length !== lib.items.length) await store.setJSON(`hblib/${o}`, { rev: lib.rev + 1, items: left });
+        }
+        return reply({ ok: true });
+      }
+      return fail(405, "Not allowed.");
+    }
+
+    // A character's portrait: anyone at the table can see it; the character's player (or the DM) changes it.
+    if (route === "portrait") {
+      const pid = cleanId(rawId);
+      if (!pid) return fail(400, "Missing character id.");
+      if (req.method !== "GET" && !(await mayActAs(pid))) return needLogin();
+      return portraitFile(req, store, `pic/${await sheetKeyFor(pid)}`);
+    }
+
     if (route === "sheet" && (req.method === "GET" || req.method === "PUT")) {
       const pid = cleanId(rawId);
       if (!pid) return fail(400, "Missing character id.");
@@ -1655,8 +1764,9 @@ export default async (req) => {
       if (!e) return fail(400, "Pick one of the player characters.");
       if (!(await mayActAs(e.id))) return needLogin();
       if (!state.mapOn) return fail(403, "The map isn't showing right now.");
-      if (state.init?.on) { if (state.init.turnId !== e.id) return fail(403, "It isn't your turn."); }
-      else if (!state.freeExplore) return fail(403, "Free explore is off. Ask your DM.");
+      // In combat, only on your turn. Out of combat any time: with Free explore on the DM's screen lets the move straight through,
+      // otherwise the DM approves it.
+      if (state.init?.on && state.init.turnId !== e.id) return fail(403, "It isn't your turn.");
       const rec = { id: e.id, x: nx, y: ny, t: Date.now(), ...(disengage ? { dis: true } : {}) };
       if (path) {
         const steps = path.length - 1, a = moveAllowance(await speedOf(e), e, state.init, !!dash);

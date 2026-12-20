@@ -122,7 +122,56 @@ export function cleanItem(it) {
   if (it.attune) out.attune = true;
   const p = Math.round(Number(it.price) || 0);
   if (p > 0) { out.price = Math.min(p, 9999999); out.coin = COINS.includes(it.coin) ? it.coin : "gp"; }
+  const pw = cleanPowers(it.powers), hi = cleanHist(it.hist);
+  if (pw.length) out.powers = pw;
+  if (hi.length) out.hist = hi;
   return out;
+}
+
+/* ---------- items that grow: powers and a story ----------
+   An item keeps its id when the DM evolves it (a smith awakens it, its dormant magic stirs), so a player's sheet follows it.
+   powers: [{ id, name, text, uses (most per rest, 0 = no limit), per ("dawn" | "short" | "long" | ""), used, hidden }]
+     a hidden power is dormant: the DM sees it, the players don't, until the DM reveals it.
+   hist: [{ id, t, title, text, hidden }]: what happened to it, oldest first. */
+export const POWER_PER = [["", "no limit"], ["dawn", "per dawn"], ["short", "per short rest"], ["long", "per long rest"]];
+const pid = (v) => String(v ?? "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24) || Math.random().toString(36).slice(2, 10);
+export function cleanPowers(list) {
+  return (Array.isArray(list) ? list : []).slice(0, 8).filter((x) => x && String(x.name || "").trim()).map((x) => {
+    const uses = Math.max(0, Math.min(20, Math.round(Number(x.uses)) || 0));
+    const o = { id: pid(x.id), name: String(x.name).trim().slice(0, 60), text: String(x.text ?? "").slice(0, 800), uses, per: POWER_PER.some(([k]) => k === x.per) ? x.per : "" };
+    if (uses) o.used = Math.max(0, Math.min(uses, Math.round(Number(x.used)) || 0));
+    if (x.hidden) o.hidden = true;
+    return o;
+  });
+}
+export function cleanHist(list) {
+  return (Array.isArray(list) ? list : []).slice(-20).filter((x) => x && (String(x.title || "").trim() || String(x.text || "").trim())).map((x) => {
+    const o = { id: pid(x.id), t: Math.max(0, Math.round(Number(x.t)) || 0), title: String(x.title ?? "").trim().slice(0, 80), text: String(x.text ?? "").slice(0, 800) };
+    if (String(x.what || "").trim()) o.what = String(x.what).trim().slice(0, 300);   // (what changed, worked out when it evolved)
+    if (x.hidden) o.hidden = true;
+    return o;
+  });
+}
+/* What the players may see of an item: dormant powers and hidden history stay with the DM. */
+export function itemForPlayers(it) {
+  if (!it || typeof it !== "object" || !(it.powers || it.hist)) return it;
+  const o = { ...it };
+  if (Array.isArray(o.powers)) { o.powers = o.powers.filter((x) => x && !x.hidden); if (!o.powers.length) delete o.powers; }
+  if (Array.isArray(o.hist)) { o.hist = o.hist.filter((x) => x && !x.hidden); if (!o.hist.length) delete o.hist; }
+  return o;
+}
+const perText = (p) => (p.uses ? `${Math.max(0, p.uses - (p.used || 0))}/${p.uses} left${p.per ? ` ${POWER_PER.find(([k]) => k === p.per)[1]}` : ""}` : "");
+/* Its powers and story, under an item (dm: dormant ones too, marked, with the DM's buttons). */
+export function powersHTML(it, { dm = false } = {}) {
+  const pw = (it?.powers || []).filter((x) => dm || !x.hidden), hi = (it?.hist || []).filter((x) => dm || !x.hidden);
+  if (!pw.length && !hi.length) return "";
+  const pRows = pw.map((x) => `<li class="ipower ${x.hidden ? "dormant" : ""}" data-pw="${esc(x.id)}"><b>✦ ${esc(x.name)}</b>${x.uses ? ` <small class="iuses">${esc(perText(x))}</small>` : ""}${x.hidden ? ' <small class="dormtag">dormant: players don\'t know</small>' : ""}
+      ${x.text ? `<span class="ptext">${esc(x.text)}</span>` : ""}
+      ${dm ? `<span class="pwbtns">${x.uses ? `<button type="button" class="btn small ghost" data-pwact="use" title="Mark one use">Use</button><button type="button" class="btn small ghost" data-pwact="restore" title="Back to full">Restore</button>` : ""}
+        <button type="button" class="btn small ${x.hidden ? "primary" : "ghost"}" data-pwact="${x.hidden ? "reveal" : "hide"}">${x.hidden ? "Reveal it" : "Make dormant"}</button>
+        <button type="button" class="btn small ghost danger" data-pwact="del">Remove</button></span>` : ""}</li>`).join("");
+  const hRows = hi.map((x) => `<li class="ihist ${x.hidden ? "dormant" : ""}"><b>${esc(x.title || "Changed")}</b>${x.t ? ` <small>${new Date(x.t).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</small>` : ""}${x.hidden ? ' <small class="dormtag">hidden</small>' : ""}${x.text ? `<span class="ptext">${esc(x.text)}</span>` : ""}${x.what ? `<small class="pwhat">${esc(x.what)}</small>` : ""}</li>`).join("");
+  return `<div class="ipowers">${pw.length ? `<ul class="pwlist">${pRows}</ul>` : ""}${hi.length ? `<details class="istory"><summary>Its story (${hi.length})</summary><ul>${hRows}</ul></details>` : ""}</div>`;
 }
 export const cleanItemList = (list) => (Array.isArray(list) ? list : []).slice(0, ITEMS_MAX).map(cleanItem).filter(Boolean);
 /* A character's own equipment (c.items, before a campaign): add an item, and its weapon, shield or focus goes under Weapons and
