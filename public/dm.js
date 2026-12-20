@@ -709,6 +709,17 @@ function enterCombatView() {
   startCombatPanel(statsEl, { doc: document, focus() {}, close() {} });
 }
 
+/* ---------- a screen the players can see ----------
+   "Players see this screen" (each screen remembers its own): enemies' and NPCs' hit points don't show on it (the initiative list, the
+   token list, the combat cards and stat blocks), and neither does the Tactics card. Pop-out windows have their own switch. */
+{
+  const key = `facing:${room}`, box = $("#facing");
+  const set = (on) => { document.body.classList.toggle("hide-foe-hp", on); try { localStorage.setItem(key, on ? "1" : ""); } catch { /* private mode */ } };
+  box.checked = (() => { try { return localStorage.getItem(key) === "1"; } catch { return false; } })();
+  set(box.checked);
+  box.addEventListener("change", () => { set(box.checked); toast(box.checked ? "This screen hides enemies' and NPCs' hit points, and Tactics." : "This screen shows everything again."); });
+}
+
 /* ---------- what this screen shows ---------- */
 const VIEWS = ["full", "table", "combat", "map", "dice", "tokens"];
 const VIEW = (() => { const v = new URLSearchParams(location.search).get("view") || localStorage.getItem("dmView") || "full"; return VIEWS.includes(v) ? v : "full"; })();
@@ -1336,7 +1347,7 @@ function renderInit() {
     return `<li class="irow ${I.on && I.turnId === it.id ? "turn" : ""} ${e.down ? "down" : ""} ${combatCtl && pinnedId === e.id ? "pinned" : ""}" data-id="${e.id}">
       <span class="dot" style="--c:${TYPES[e.type].color}"></span>
       <button class="iname" data-act="edit" title="Edit token">${esc(e.name)}${e.hidden ? " (hidden)" : ""}</button>
-      <button class="ihp" data-act="hp" title="Damage or heal">${hpText(e)}</button>
+      <button class="ihp ${e.type !== "pc" ? "foehp" : ""}" data-act="hp" title="Damage or heal">${hpText(e)}</button>
       <input class="iinit" type="number" inputmode="numeric" data-act="init" value="${it.init ?? ""}" aria-label="Initiative for ${esc(e.name)}">
       <button class="x" data-act="uninit" aria-label="Remove ${esc(e.name)} from initiative">×</button>
     </li>`;
@@ -1451,7 +1462,7 @@ function renderTokens() {
         : `<span class="dot" style="--c:${(e.type === "object" && e.tint) || TYPES[e.type].color}"></span>`}
       <button class="tname" data-act="focus">${esc(e.name)}</button>
       <span class="tx ttype" style="color:${TYPES[e.type].color}">${TYPE_WORD[e.type] || ""}</span>
-      ${e.type === "object" && e.hp == null ? '<span class="tx thp"></span>' : `<button class="tx thp ihp" data-act="hp" title="Damage or heal ${esc(e.name)}">${hpText(e)}</button>`}
+      ${e.type === "object" && e.hp == null ? '<span class="tx thp"></span>' : `<button class="tx thp ihp ${e.type !== "pc" ? "foehp" : ""}" data-act="hp" title="Damage or heal ${esc(e.name)}">${hpText(e)}</button>`}
       <span class="tx tac" title="Armor class">${ac ?? "—"}</span>
       <span class="tbtns">
       ${e.hidden && e.pdc != null && e.pdc !== "" ? `<small class="dcnote" title="Perception DC to notice it">DC ${esc(e.pdc)}</small>` : ""}

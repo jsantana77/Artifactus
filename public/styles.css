@@ -1476,3 +1476,8 @@ body[data-view="dice"] #popMapWrap .smlabel,body[data-view="tokens"] #popMapWrap
 .ipower{padding:.35rem .55rem!important}
 .ipower .ptext{margin-top:.1rem}
 .pitems .ipowers{flex-basis:100%}
+/* A screen the players can see: enemies' and NPCs' hit points, and the Tactics card, stay hidden */
+.hide-foe-hp .foehp{visibility:hidden}
+.hide-foe-hp #tacCard,.hide-foe-hp .cs-tac,.hide-foe-hp .siderail [data-rail="tacCard"]{display:none!important}
+.popbar .check{margin:0 .4rem;font-size:.9rem}
+.hide-foe-hp .cs-hp.foehp,.hide-foe-hp .sc-line.foehp{display:none}

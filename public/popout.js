@@ -69,6 +69,10 @@ export async function openPopout({ el, name, title, width = 1280, height = 800, 
   window.addEventListener("pagehide", onMainHide);           // this page is going away: take the window with it
 
   doc.getElementById("popBack").addEventListener("click", ctl.close);
+  /* A window on a screen the players can see (the TV): enemies' and NPCs' hit points stay hidden there. Remembered per window. */
+  const fk = `facing:${name}`, fb = doc.getElementById("popFacing");
+  const setFacing = (on) => { doc.body.classList.toggle("hide-foe-hp", on); try { localStorage.setItem(fk, on ? "1" : ""); } catch { /* private mode */ } };
+  if (fb) { fb.checked = (() => { try { return localStorage.getItem(fk) === "1"; } catch { return false; } })(); setFacing(fb.checked); fb.addEventListener("change", () => setFacing(fb.checked)); }
   doc.getElementById("popFull").addEventListener("click", () => {
     try { doc.fullscreenElement ? doc.exitFullscreen() : doc.documentElement.requestFullscreen(); } catch { /* not allowed here */ }
   });

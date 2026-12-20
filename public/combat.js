@@ -138,7 +138,7 @@ export function basicCardHTML(e, library, items = null) {
 const hpBlock = (e) => {
   const has = e.hp != null;
   const pct = has ? (e.maxHp ? clamp((e.hp / e.maxHp) * 100, 0, 100) : 100) : 0;
-  return `<div class="cs-hp ${has && pct < 25 ? "low" : has && pct < 50 ? "mid" : ""}">
+  return `<div class="cs-hp ${e.type !== "pc" ? "foehp" : ""} ${has && pct < 25 ? "low" : has && pct < 50 ? "mid" : ""}">
     <span class="cs-hpnum">HP ${has ? e.hp : "—"}${e.maxHp != null ? ` / ${e.maxHp}` : ""}</span>
     ${has ? `<span class="cs-bar"><i style="width:${pct}%"></i></span>` : ""}
     <span class="cs-hpbtns">${has ? '<button type="button" data-hp="-5">−5</button><button type="button" data-hp="-1">−1</button><button type="button" data-hp="1">+1</button><button type="button" data-hp="5">+5</button>' : ""}<button type="button" data-hpdlg>HP…</button></span>

@@ -4,6 +4,7 @@ import { merge3, applyInPlace, clone, deepEq } from "./merge.js";
 import { mod } from "./charsheet.js";
 import { d20Btn, barHTML, skillsHTML, parseSaves, rollifyText, bindCardRolls } from "./creaturerolls.js";
 import { withGear, acText, equipmentHTML } from "./npcgear.js";
+import { readCreatureFile, downloadCreatures } from "./creatureio.js";
 import { sg, ord, crValue, profByCr, diceAvg, ATTACK_KINDS, FEATURE_TYPES, ABIL_NAMES, normalizeStats, blankAttack, blankFeature, blankSpell, blankSpellcasting, structuredSections, statSummary, bindOpenState } from "./statblock.js";
 export { crValue };
 
@@ -44,7 +45,7 @@ export function cardHTML(c0, { title = true, lib = null, open = null, key = "", 
     ${sub ? `<p class="sc-sub">${esc(sub)}</p>` : ""}
     ${barHTML(rk)}
     <hr>
-    ${line("Armor Class", acText(c))}${line("Hit Points", c.hp ? `${c.hp}${String(c.hpNote).trim() ? ` (${c.hpNote})` : ""}` : "")}${line("Speed", c.speed)}
+    ${line("Armor Class", acText(c))}${line("Hit Points", c.hp ? `${c.hp}${String(c.hpNote).trim() ? ` (${c.hpNote})` : ""}` : "").replace('class="sc-line"', 'class="sc-line foehp"')}${line("Speed", c.speed)}
     <p class="sc-line"><b>Initiative</b> ${d20Btn(sg(dexMod), dexMod, "Initiative", "", "text")}</p>
     <hr>
     <div class="sc-abil">${ABIL.map((k) => {
@@ -83,6 +84,8 @@ export function mountCreatures(root, { room, pin, toast, addToMap, showTab, spel
         <button class="btn small primary" type="button" data-act="new-npc">New NPC</button>
         <button class="btn small primary" type="button" data-act="new-enemy">New enemy</button>
         <button class="btn small" type="button" data-act="browse" title="The SRD monsters, and the creatures from all your campaigns">Monster library…</button>
+        <button class="btn small" type="button" data-act="upload" title="Add stat blocks from a file (.json), like the ones Download makes">Upload stat blocks…</button>
+        <input type="file" data-upfile accept=".json,application/json,text/plain" multiple hidden>
       </header>
       <div class="creabody">
         <aside class="crealist" data-list aria-label="NPCs and enemies"></aside>
@@ -187,6 +190,7 @@ export function mountCreatures(root, { room, pin, toast, addToMap, showTab, spel
         <button class="btn small primary" type="button" data-act="map">Add to map…</button>
         <button class="btn small" type="button" data-act="card">View card</button>
         <button class="btn small" type="button" data-act="dup">Duplicate</button>
+        <button class="btn small" type="button" data-act="download" title="Save this stat block as a file, to keep, share or upload into another campaign">Download</button>
         <button class="btn small danger" type="button" data-act="del">Delete</button>
       </div>
       ${npc ? `
@@ -467,10 +471,31 @@ export function mountCreatures(root, { room, pin, toast, addToMap, showTab, spel
     if (f) { filter = f.dataset.filter; syncFilters(); if (doc) renderList(); return; }
     const b = e.target.closest("[data-act]");
     if (!b || !doc) return;
+    if (b.dataset.act === "upload") { root.querySelector("[data-upfile]").click(); return; }
     if (b.dataset.act === "new-npc") addCreature(blankCreature("npc"));
     else if (b.dataset.act === "new-enemy") addCreature(blankCreature("enemy"));
     else if (b.dataset.act === "browse") openMonsterLibrary({ doc: root.ownerDocument, room, toast, card: (c) => cardHTML({ ...blankCreature(c.type), ...c }, { title: false, lib: spellFind }),
       onAdd: (c) => addCreature({ ...blankCreature(c.type === "npc" ? "npc" : "enemy"), ...c, id: uid(), updated: Date.now() }) });
+  });
+  /* Stat blocks from files: each one becomes a new entry, editable like any other. */
+  root.querySelector("[data-upfile]").addEventListener("change", async (e) => {
+    const files = [...(e.target.files || [])];
+    e.target.value = "";
+    if (!files.length || !doc) return;
+    const added = [], problems = [];
+    for (const f of files) {
+      try {
+        if (f.size > 2 * 1024 * 1024) throw new Error("it's over 2 MB");
+        const { creatures, skipped } = readCreatureFile(await f.text());
+        if (doc.creatures.length + added.length + creatures.length > 400) throw new Error("the library holds 400 NPCs and enemies");
+        added.push(...creatures);
+        if (skipped) problems.push(`${f.name}: ${skipped} without a name skipped`);
+      } catch (err) { problems.push(`${f.name}: ${err.message}`); }
+    }
+    added.forEach((c, i) => addCreature({ ...blankCreature(c.type), ...c }, { focus: i === added.length - 1 }));
+    if (added.length) select(added[added.length - 1].id);
+    toast(added.length ? `Added ${added.length === 1 ? added[0].name : `${added.length} stat blocks`} to the library. Everything in it can be edited.${problems.length ? ` (${problems.join("; ")})` : ""}`
+      : `Nothing added. ${problems.join("; ")}`);
   });
   root.querySelector("[data-q]").addEventListener("input", (e) => { query = e.target.value; if (doc) renderList(); });
   root.querySelector("[data-sort]").addEventListener("change", (e) => { sort = e.target.value; if (doc) renderList(); });
@@ -518,6 +543,7 @@ export function mountCreatures(root, { room, pin, toast, addToMap, showTab, spel
     switch (b.dataset.act) {
       case "map": askMap(c); break;
       case "card": openCard(c); break;
+      case "download": downloadCreatures(root.ownerDocument, [c], c.name || "stat block"); break;
       case "dup": {
         const copy = { ...JSON.parse(JSON.stringify(c)), id: uid(), name: `${c.name || "Unnamed"} (copy)`, updated: Date.now() };
         addCreature(copy);
