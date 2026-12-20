@@ -1333,3 +1333,10 @@ body[data-pview="sheet"] #fitBtn{display:none!important}
 .pstats span,.pabil span{display:grid;justify-items:center;border:1px solid var(--line);border-radius:8px;padding:.2rem .1rem;text-align:center}
 .pstats small,.pabil small{font-size:.68rem;color:var(--mute)}
 .pstats b,.pabil b{font-size:1rem}
+
+/* ----- selecting several tokens ----- */
+.mv-box{position:absolute;z-index:40;pointer-events:none;border:2px dashed var(--brass);background:rgba(212,170,92,.12);border-radius:4px}
+.tok.gsel{outline:max(calc(var(--s)*.06),2px) dashed var(--brass);outline-offset:calc(var(--s)*.14)}
+.tok.gsel.sel{outline-style:solid}
+#stage.boxing{cursor:crosshair}
+#boxSel[aria-pressed="true"]{background:var(--brass);color:var(--brass-ink)}

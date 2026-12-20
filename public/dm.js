@@ -50,6 +50,7 @@ const viaAccount = saved.via === "account";   // signed in with a DM account (ot
 let state = null;
 let tab = "map";
 let selId = null;
+let selGroup = new Set();   // several tokens selected together (box or Shift+click): they move and turn together
 let localMap = null;
 let newType = "pc";
 const localImgs = new Map();
@@ -90,6 +91,25 @@ const mv = new MapView($("#stage"), {
     checkOA(id, [from, [x, y]]);
   },
   onSelect(id) { select(id); },
+  onMoveGroup(moves) {   // dragged one token of a selected group: they all moved by the same amount
+    for (const m of moves) { const e = ent(m.id); if (e) { e.x = m.x; e.y = m.y; } }
+    dragFrom.clear();
+    bump(); scheduleSave(300);
+    for (const m of moves) checkOA(m.id, [[m.x0, m.y0], [m.x, m.y]]);
+  },
+  onToggleSelect(id) {   // Shift+click: add a token to the selection, or take it out
+    if (!selGroup.size && selId) selGroup.add(selId);
+    if (selGroup.has(id)) { selGroup.delete(id); if (selId === id) selId = [...selGroup][0] || null; }
+    else { selGroup.add(id); selId = id; }
+    if (selGroup.size < 2) selGroup.clear();
+    renderMap(); renderTokens(); groupNote();
+  },
+  onBoxSelect(ids, add) {   // dragged a box on the map (Shift+drag, or with Select area on)
+    const set = add ? new Set([...(selGroup.size ? selGroup : selId ? [selId] : []), ...ids]) : new Set(ids);
+    selGroup = set.size > 1 ? set : new Set();
+    selId = set.size ? (set.has(selId) ? selId : [...set][0]) : null;
+    renderMap(); renderTokens(); groupNote();
+  },
   onRotate(id, deg) {   // dragged the round handle above the selected token
     const e = ent(id);
     if (!e) return;
@@ -306,6 +326,7 @@ function renderMap() {
     grid: state.grid,
     turnId: state.init.on ? state.init.turnId : null,
     selId,
+    group: selGroup,
   });
   markEngaged($("#stage"), state);
   mv.setFog(state.fog.on, `${state.locId}:${state.fog.rev}`, state.fog.rev ? `/api/fog/${room}${locPath()}?v=${state.fog.rev}` : null);
@@ -362,7 +383,7 @@ $("#gridOn").onchange = (e) => { state.grid.on = e.target.checked; changed(); };
 $("#snapOn").onchange = (e) => { state.grid.snap = e.target.checked; bump(); scheduleSave(); renderMap(); };
 function gridChanged() {
   bump(); scheduleSave(300);
-  mv.update({ grid: state.grid, ents: state.ents, turnId: state.init.on ? state.init.turnId : null, selId });
+  mv.update({ grid: state.grid, ents: state.ents, turnId: state.init.on ? state.init.turnId : null, selId, group: selGroup });
 }
 function setSquare(v) {
   if (!(v > 0)) { syncSizeControls(); return; }   // not a number: put the real size back in the box
@@ -858,8 +879,13 @@ function addPlannedTokens({ name, type = "enemy", count = 1, hp = null, maxHp = 
   return made.length;
 }
 
+/* A short note while several tokens are selected. */
+function groupNote() {
+  if (selGroup.size > 1) toast(`${selGroup.size} tokens selected: drag any of them to move them all. R turns them, Esc clears.`);
+}
 function select(id) {
   selId = id;
+  selGroup = new Set();
   renderMap();
   renderTokens();
   $(`#tokList [data-id="${id}"]`)?.scrollIntoView({ block: "nearest" });
@@ -1202,7 +1228,7 @@ function renderTokens() {
   $("#tokCount").textContent = `${state.ents.length} on the map`;
   $("#tokList").innerHTML = state.ents.map((e) => {
     const inInit = state.init.list.some((i) => i.id === e.id);
-    return `<li class="trow ${selId === e.id ? "sel" : ""} ${e.down ? "down" : ""}" data-id="${e.id}">
+    return `<li class="trow ${selId === e.id || selGroup.has(e.id) ? "sel" : ""} ${e.down ? "down" : ""}" data-id="${e.id}">
       ${e.type === "object" && (e.icon ?? "📦") ? `<span class="oicon" aria-hidden="true">${esc(e.icon ?? "📦")}</span>`
         : `<span class="dot" style="--c:${(e.type === "object" && e.tint) || TYPES[e.type].color}"></span>`}
       <button class="tname" data-act="focus">${esc(e.name)}</button>
@@ -1218,19 +1244,29 @@ function renderTokens() {
   }).join("") || '<li class="empty">No tokens yet. Add your players first.</li>';
 }
 /* Turning a token: objects a quarter turn, creatures 45° (their facing). */
-function turnToken(e, dir) {
+function turnToken(e, dir, quiet) {
   const step = e.type === "object" ? 90 : 45;
   e.rot = ((((Math.round(Number(e.rot)) || 0) + dir * step) % 360) + 360) % 360;
-  changed();
+  if (!quiet) changed();
 }
 document.addEventListener("keydown", (ev) => {
-  if ((ev.key !== "r" && ev.key !== "R") || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (ev.target.closest?.("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open]")) return;
-  const e = selId ? ent(selId) : null;
-  if (!e) return;
+  if (ev.key === "Escape" && (selGroup.size || mv.boxMode)) { selGroup = new Set(); if (mv.boxMode) setBoxMode(false); renderMap(); renderTokens(); return; }
+  if (ev.key !== "r" && ev.key !== "R") return;
+  const list = selGroup.size > 1 ? [...selGroup].map(ent).filter(Boolean) : [selId ? ent(selId) : null].filter(Boolean);
+  if (!list.length) return;
   ev.preventDefault();
-  turnToken(e, ev.shiftKey ? -1 : 1);
+  for (const e of list) turnToken(e, ev.shiftKey ? -1 : 1, true);
+  changed();
 });
+/* Select area: on a tablet, where there's no Shift key, a drag on the map draws a selection box. */
+function setBoxMode(on) {
+  mv.boxMode = on;
+  $("#boxSel").setAttribute("aria-pressed", String(on));
+  $("#stage").classList.toggle("boxing", on);
+}
+$("#boxSel").addEventListener("click", () => { setBoxMode(!mv.boxMode); if (mv.boxMode) toast("Drag on the map to select tokens. Tap the button again (or Esc) to stop."); });
 $("#tokList").addEventListener("click", (ev) => {
   const b = ev.target.closest("[data-act]");
   const row = ev.target.closest(".trow");

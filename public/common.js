@@ -212,6 +212,9 @@ export class MapView {
     this.grid = { on: false, size: 60, snap: false };
     this.turnId = null;
     this.selId = null;
+    this.group = new Set();   // DM: several tokens selected together (they move together)
+    this.boxMode = false;     // DM: a drag on the map draws a selection box (Shift+drag always does)
+    this.box = null;
     this.els = new Map();
     this.pointers = new Map();
     this.drag = null;
@@ -373,7 +376,8 @@ export class MapView {
     setTimeout(() => el.remove(), 3800);
   }
 
-  update({ ents, grid, turnId, selId }) {
+  update({ ents, grid, turnId, selId, group }) {
+    if (group) this.group = group;
     if (ents) this.ents = ents;
     if (grid) this.grid = grid;
     this.turnId = turnId ?? null;
@@ -425,6 +429,7 @@ export class MapView {
       el.classList.toggle("down", !!e.down);
       el.classList.toggle("turn", this.turnId === e.id);
       el.classList.toggle("sel", this.selId === e.id);
+      el.classList.toggle("gsel", this.group.size > 1 && this.group.has(e.id));
       el._face.textContent = e.down ? "✕" : e.type === "object" ? e.icon ?? "📦" : initials(e.name);
       el._name.textContent = e.name;
       const url = this.cb.imgUrl?.(e) || "";
@@ -1102,7 +1107,24 @@ export class MapView {
       return;
     }
     if (tokEl && this.interactive && this.pointers.size === 0 && !this.drag) {
-      this.drag = { id: tokEl.dataset.id, el: tokEl, pid: e.pointerId, sx: e.clientX, sy: e.clientY, moved: false, x: 0, y: 0 };
+      const id = tokEl.dataset.id;
+      // a token in a selected group carries the others with it, keeping their places
+      const others = this.group.size > 1 && this.group.has(id) && !e.shiftKey ? [...this.group].filter((g) => g !== id).map((g) => {
+        const ge = this.ents.find((x) => x.id === g), el = this.els.get(g);
+        return ge && el ? { id: g, el, x0: ge.x, y0: ge.y, x: ge.x, y: ge.y } : null;
+      }).filter(Boolean) : [];
+      const me = this.ents.find((x) => x.id === id);
+      this.drag = { id, el: tokEl, pid: e.pointerId, sx: e.clientX, sy: e.clientY, moved: false, x: 0, y: 0, shift: e.shiftKey, others, x0: me?.x, y0: me?.y };
+      this.root.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (this.interactive && !tokEl && (e.shiftKey || this.boxMode) && this.pointers.size === 0 && !this.box && !this.paintMode && !this.shapeMode && !this.perspMode && !this.moveGrid && !this.tapMode && !this.route) {
+      const r = this.root.getBoundingClientRect();
+      const el = document.createElement("div");
+      el.className = "mv-box";
+      this.root.appendChild(el);
+      this.box = { pid: e.pointerId, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, el, r, add: e.shiftKey && !this.boxMode ? true : e.shiftKey };
+      this.drawBox();
       this.root.setPointerCapture(e.pointerId);
       return;
     }
@@ -1110,6 +1132,22 @@ export class MapView {
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY });
     this.root.setPointerCapture(e.pointerId);
     if (this.pointers.size === 2) this.startPinch();
+  }
+
+  /* ----- selecting several tokens with a box ----- */
+  drawBox() {
+    const b = this.box, r = b.r;
+    const x = Math.min(b.sx, b.x) - r.left, y = Math.min(b.sy, b.y) - r.top;
+    Object.assign(b.el.style, { left: x + "px", top: y + "px", width: Math.abs(b.x - b.sx) + "px", height: Math.abs(b.y - b.sy) + "px" });
+  }
+  boxHits() {
+    const b = this.box, x1 = Math.min(b.sx, b.x), x2 = Math.max(b.sx, b.x), y1 = Math.min(b.sy, b.y), y2 = Math.max(b.sy, b.y);
+    const out = [];
+    for (const [id, el] of this.els) {
+      const rr = el.getBoundingClientRect(), cx = rr.left + rr.width / 2, cy = rr.top + rr.height / 2;
+      if (cx >= x1 && cx <= x2 && cy >= y1 && cy <= y2) out.push(id);
+    }
+    return out;
   }
 
   /* ----- resizing a token by its handles ----- */
@@ -1186,6 +1224,8 @@ export class MapView {
   }
 
   move(e) {
+    const bx = this.box;
+    if (bx && e.pointerId === bx.pid) { bx.x = e.clientX; bx.y = e.clientY; this.drawBox(); return; }
     const rs = this.rs;
     if (rs && e.pointerId === rs.pid) { this.doResize(e); return; }
     const vd = this.vdrag;
@@ -1233,7 +1273,12 @@ export class MapView {
       if (ent && this.persp()) this.sizeToken(d.el, ent, p.x, p.y);   // tokens shrink toward the horizon as they're dragged
       d.el.style.left = p.x * this.dim.w - parseFloat(d.el.style.width) / 2 + "px";
       d.el.style.top = p.y * this.dim.h - parseFloat(d.el.style.height) / 2 + "px";
-      this.cb.onMove?.(d.id, p.x, p.y);
+      for (const o of d.others) {   // the rest of the group moves by the same amount
+        o.x = o.x0 + (p.x - d.x0); o.y = o.y0 + (p.y - d.y0);
+        o.el.style.left = o.x * this.dim.w - parseFloat(o.el.style.width) / 2 + "px";
+        o.el.style.top = o.y * this.dim.h - parseFloat(o.el.style.height) / 2 + "px";
+      }
+      if (!d.others.length) this.cb.onMove?.(d.id, p.x, p.y);
       return;
     }
     const p = this.pointers.get(e.pointerId);
@@ -1280,10 +1325,20 @@ export class MapView {
       this.render();
       return;
     }
+    const bx = this.box;
+    if (bx && e.pointerId === bx.pid) {
+      this.box = null;
+      bx.el.remove();
+      if (Math.hypot(bx.x - bx.sx, bx.y - bx.sy) >= 6) this.cb.onBoxSelect?.(this.boxHits.call({ box: bx, els: this.els }), bx.add);
+      else this.cb.onBoxSelect?.([], false);   // a tap on empty map with the box on: clear the selection
+      return;
+    }
     const d = this.drag;
     if (d && e.pointerId === d.pid) {
       this.drag = null;
-      if (d.moved) { this.cb.onMoveEnd?.(d.id, d.x, d.y); this.render(); }
+      if (d.moved && d.others.length) { this.cb.onMoveGroup?.([{ id: d.id, x: d.x, y: d.y, x0: d.x0, y0: d.y0 }, ...d.others.map((o) => ({ id: o.id, x: o.x, y: o.y, x0: o.x0, y0: o.y0 }))]); this.render(); }
+      else if (d.moved) { this.cb.onMoveEnd?.(d.id, d.x, d.y); this.render(); }
+      else if (d.shift) this.cb.onToggleSelect?.(d.id);
       else this.cb.onSelect?.(d.id);
       return;
     }
