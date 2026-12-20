@@ -141,7 +141,8 @@ function brief(x, made) {
    o: { doc, room, who: "dm" | "char",
         targets: () => [{ id, name, kind }]   (the DM's inventory columns; kind "npc" / "enemy" can have things equipped),
         target: the column to start on,
-        onAdd(item, { target, use, pay }) -> what to say (or throws an Error to show) } */
+        onAdd(item, { target, use, pay }) -> what to say (or throws an Error to show),
+        pick: true to choose one item for something else (a Session 0 request): no paying, the button says Pick, and it closes } */
 export function openItemLibrary(o) {
   const doc = o.doc || document, dm = o.who === "dm";
   const dlg = doc.createElement("dialog");
@@ -162,7 +163,7 @@ export function openItemLibrary(o) {
       <select data-iwt aria-label="Type"><option value="">Any type</option>${TYPE_GROUPS.map(([g, l]) => `<optgroup label="${g}">${l.map(([v, n]) => `<option value="${v}">${n}</option>`).join("")}</optgroup>`).join("")}</select>
     </div>
     ${dm ? `<label class="cf itarget"><span>Add to</span><select data-target aria-label="Add to which inventory">${targets().map((t) => `<option value="${esc(t.id)}" ${t.id === target ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select></label>`
-      : `<p class="hint">Adds to this character's equipment. Weapons, shields and foci go under Weapons and attacks too.</p>`}
+      : o.pick ? `<p class="hint">Pick the item you want to ask your DM for.</p>` : `<p class="hint">Adds to this character's equipment. Weapons, shields and foci go under Weapons and attacks too.</p>`}
     <p class="hint" data-inote role="status"></p><p class="msg ok" data-idone role="status"></p>
     <ul class="monlist" data-il></ul><p class="hint moncredit" data-icredit></p>`;
   const $ = (s) => dlg.querySelector(s);
@@ -210,7 +211,7 @@ export function openItemLibrary(o) {
       const { e, from, own } = list[i], key = keyOf(i), needsPick = !own && !!e.pick;
       return `<li data-key="${key}"><div class="monrow"><button type="button" class="monname" data-prev aria-expanded="${open === key}">${esc(e.name)}</button>
         <small>${own ? [rarityBits(e), e.gear ? esc(gearSummary(e.gear)) : "", e.price ? esc(priceText(e.price, e.coin)) : "", esc(from)].filter(Boolean).join(" · ") : brief(e, e.gear ? itemFromEntry(e, {}, all) : null)}</small>
-        <button type="button" class="btn small ${needsPick ? "" : "primary"}" data-add>${needsPick ? "Choose…" : "Add"}</button></div>
+        <button type="button" class="btn small ${needsPick ? "" : "primary"}" data-add>${needsPick ? "Choose…" : o.pick ? "Pick" : "Add"}</button></div>
         ${open === key ? previewHTML(list[i]) : ""}</li>`;
     }).join("");
     $("[data-icredit]").textContent = credit;
@@ -228,8 +229,8 @@ export function openItemLibrary(o) {
         <label class="cf iqty"><span>How many</span><input type="number" data-qty min="1" max="999" value="1" inputmode="numeric"></label>
         ${dm ? `<label class="cf"><span>Price or value (each)</span><span class="pricebox"><input type="number" data-price min="0" step="1" value="${price || ""}" placeholder="none" inputmode="numeric"><select data-coin aria-label="Coin">${COINS.map((k) => `<option ${k === coin ? "selected" : ""}>${k}</option>`).join("")}</select></span></label>
           <label class="check" data-usebox ${npcTarget() ? "" : "hidden"}><input type="checkbox" data-use ${kindOf(target) === "enemy" ? "checked" : ""}> Equipped (wielding or wearing it)</label>` : ""}
-        ${!dm && price ? `<label class="check"><input type="checkbox" data-pay> Pay ${esc(priceText(price, coin))} each from my coins</label>` : ""}
-        <button type="button" class="btn small primary" data-addfull>Add</button>
+        ${!dm && !o.pick && price ? `<label class="check"><input type="checkbox" data-pay> Pay ${esc(priceText(price, coin))} each from my coins</label>` : ""}
+        <button type="button" class="btn small primary" data-addfull>${o.pick ? "Pick" : "Add"}</button>
       </div>
       <p class="msg bad" data-ierr role="alert"></p>
     </div>`;
@@ -247,6 +248,7 @@ export function openItemLibrary(o) {
     if (err) err.textContent = "";
     try {
       const said = await o.onAdd(item, { target, use, pay: !!val("[data-pay]")?.checked });
+      if (o.pick) { dlg.close(); return; }
       const btn = full ? val("[data-addfull]") : li.querySelector("[data-add]");
       if (btn) { const was = btn.textContent; btn.textContent = "Added ✓"; setTimeout(() => { if (btn.isConnected) btn.textContent = was; }, 1400); }
       $("[data-idone]").textContent = said || `${item.name} added.`;

@@ -71,11 +71,21 @@ function renderChars() {
 }
 
 /* ----- campaigns I play ----- */
+/* Session 0: play a different one of your characters in the same seat. */
+function swapHTML(p) {
+  const others = data.characters.filter((c) => c.id !== p.charId && !data.playing.some((x) => x.code === p.code && x.charId === c.id && x.status !== "denied"));
+  if (!others.length) return '<p class="hint" style="margin:0">Your DM is still in Session 0: make another character to swap to a different one.</p>';
+  return `<div class="row swaprow"><select data-swapto aria-label="Swap to which character">${others.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}${c.summary ? ` (${esc(c.summary)})` : ""}</option>`).join("")}</select>
+    <button class="btn small" type="button" data-act="swap">Swap character</button></div>
+    <p class="hint" style="margin:0">Session 0: you can swap characters until your DM starts Session 1.</p>`;
+}
+
 function renderPlay() {
   $("#playList").innerHTML = data.playing.length ? data.playing.map((p) => `
     <li class="campcard" data-code="${p.code}" data-char="${esc(p.charId || "")}">
       <div class="camptop"><h3>${esc(p.campaign)}</h3><code title="Campaign code">${esc(p.code)}</code></div>
-      <p style="margin:0">As <b>${esc(p.charName)}</b> <span class="pill st-${p.status}">${esc(STATUS[p.status] || p.status)}</span></p>
+      <p style="margin:0">As <b>${esc(p.charName)}</b> <span class="pill st-${p.status}">${esc(STATUS[p.status] || p.status)}</span>${p.stage === "s0" ? ' <span class="pill st-s0">Session 0</span>' : ""}</p>
+      ${p.status === "active" && p.stage === "s0" ? swapHTML(p) : ""}
       ${p.status === "pending" ? '<p class="hint" style="margin:0">Your DM will see this the next time they have the table open.</p>' : ""}
       ${p.status === "denied" ? '<p class="hint" style="margin:0">The DM didn\'t accept this request. You can ask again with the same or another character.</p>' : ""}
       <div class="campact">
@@ -233,7 +243,17 @@ $("#charList").addEventListener("click", (e) => {
   else if (b.dataset.act === "delchar") deleteCharDialog(c);
 });
 
-$("#playList").addEventListener("click", (e) => {
+$("#playList").addEventListener("click", async (e) => {
+  const sw = e.target.closest('[data-act="swap"]');
+  if (sw) {
+    const card = sw.closest("[data-code]"), to = card.querySelector("[data-swapto]")?.value;
+    const p = data.playing.find((x) => x.code === card.dataset.code && x.charId === card.dataset.char);
+    if (!p || !to) return;
+    sw.disabled = true;
+    try { const r = await api("account/swap", { method: "POST", body: { code: p.code, from: p.charId, to } }); toast(`You're playing ${r.name} in ${p.campaign} now.`); await load(); }
+    catch (err) { toast(err.message); sw.disabled = false; }
+    return;
+  }
   const b = e.target.closest('[data-act="leave"]');
   const card = e.target.closest("[data-code]");
   if (!b || !card) return;

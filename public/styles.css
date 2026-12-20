@@ -652,7 +652,19 @@ html.popwin,html.popwin body{height:100%;margin:0}
 .tok-handle.h-e{right:calc(-11px * var(--inv,1));top:50%;transform:translateY(-50%);cursor:ew-resize}
 .tok-handle.h-s{bottom:calc(-11px * var(--inv,1));left:50%;transform:translateX(-50%);cursor:ns-resize}
 .tok:not(.otok) .tok-handle.h-e,.tok:not(.otok) .tok-handle.h-s{display:none}
-.tok-dim{display:none;position:absolute;left:50%;bottom:calc(100% + 12px * var(--inv,1));z-index:8;pointer-events:none;white-space:nowrap;
+/* turning a token: the round handle above it */
+.tok-handle.h-rot{left:50%;top:calc(-34px * var(--inv,1));transform:translateX(-50%);border-radius:50%;cursor:grab;
+  width:min(calc(20px * var(--inv,1)),50%);height:min(calc(20px * var(--inv,1)),50%)}
+.tok-handle.h-rot::after{content:"";position:absolute;left:50%;top:100%;width:calc(2px * var(--inv,1));height:calc(14px * var(--inv,1));background:#fff;transform:translateX(-50%)}
+.tok.resizing .tok-handle.h-rot{cursor:grabbing}
+/* a creature's facing: its picture turns, and a marker on its edge points the way it faces */
+.tok:not(.otok) .tok-img{transform:rotate(var(--face,0deg))}
+.tok-facing{position:absolute;inset:0;pointer-events:none;display:none;transform:rotate(var(--face,0deg));z-index:3}
+.tok.faced:not(.otok) .tok-facing{display:block}
+.tok-facing::before{content:"";position:absolute;left:50%;top:calc(var(--s) * -0.27);transform:translateX(-50%);
+  border-left:max(calc(var(--s) * .2), 5px) solid transparent;border-right:max(calc(var(--s) * .2), 5px) solid transparent;
+  border-bottom:max(calc(var(--s) * .26), 7px) solid #fff;filter:drop-shadow(0 0 1.5px rgba(0,0,0,.95))}
+.tok-dim{display:none;position:absolute;left:50%;bottom:calc(100% + 40px * var(--inv,1));z-index:8;pointer-events:none;white-space:nowrap;
   transform:translateX(-50%) rotate(calc(var(--rot,0deg) * -1));font-size:calc(15px * var(--inv,1));font-weight:700;color:#fff;
   background:rgba(10,13,20,.94);border:1px solid var(--brass);border-radius:.45em;padding:.1em .55em}
 .tok.resizing .tok-dim{display:block}
@@ -1292,3 +1304,32 @@ body[data-pview="sheet"] #fitBtn{display:none!important}
 .abgen .hint{margin:0}
 .abgenrow{display:grid;grid-template-columns:repeat(auto-fill,minmax(8.5rem,1fr));gap:.5rem}
 .abgenrow .cf span b{font-size:1.2rem;color:var(--text)}
+
+/* ----- Session 0 ----- */
+.pill.st-s0{color:#c9a7ff;border-color:#8f6fd0}
+.swaprow{gap:.5rem;align-items:center;margin:.2rem 0}
+.swaprow select{flex:1 1 12rem;min-width:0}
+.s0list{list-style:none;margin:.3rem 0 .7rem;padding:0;display:grid;gap:.5rem}
+.s0req{display:flex;gap:.6rem;align-items:flex-start;justify-content:space-between;border:1px solid var(--line);border-radius:10px;padding:.5rem .7rem}
+.s0req > div{min-width:0;flex:1}
+.s0text{margin:.25rem 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.s0form{display:grid;gap:.45rem;border-top:1px dashed var(--line);padding-top:.6rem}
+.s0form textarea{width:100%;font-size:16px}
+.s0pick{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.s0item{display:inline-flex;gap:.4rem;align-items:center;border:1px solid var(--line);border-radius:8px;padding:.2rem .5rem}
+
+/* ----- the players' Party tab ----- */
+.partygrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:.7rem;margin-top:.5rem}
+.pmate{border:1px solid var(--line);border-radius:12px;padding:.7rem .8rem;display:grid;gap:.35rem;min-width:0}
+.pmate.me{border-color:var(--brass)}
+.pmate.down{opacity:.7}
+.pmate h4{margin:0;font-size:1.05rem}
+.pmate .downtag{color:var(--bad)}
+.pmate .pline{margin:0;font-size:.9rem}
+.pmate .hint{margin:0}
+.pstats,.pabil{display:grid;gap:.3rem}
+.pstats{grid-template-columns:repeat(4,1fr)}
+.pabil{grid-template-columns:repeat(6,1fr)}
+.pstats span,.pabil span{display:grid;justify-items:center;border:1px solid var(--line);border-radius:8px;padding:.2rem .1rem;text-align:center}
+.pstats small,.pabil small{font-size:.68rem;color:var(--mute)}
+.pstats b,.pabil b{font-size:1rem}

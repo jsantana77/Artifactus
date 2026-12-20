@@ -30,11 +30,12 @@ const sheetHp = {
   async set(hp, maxHp) { store.mutate((d) => { const cb = charOf(d).combat; cb.hp = hp; if (maxHp != null) cb.maxHp = maxHp; }); return " Saved."; },
 };
 /* Equipment: the item library is here until the character is in a campaign; then the DM's Inventory tab holds what they carry. */
-let playing = { campaign: "", pending: "" };
-const charApi = mountChar($("#paneSheet"), store, { hp: sheetHp, equipment: { status: () => playing, openLibrary } });
+let playing = { campaign: "", pending: "", s0: false };
+const charApi = mountChar($("#paneSheet"), store, { hp: sheetHp, equipment: { status: () => playing, openLibrary },
+  stage: () => (playing.campaign ? (playing.s0 ? "s0" : "live") : ""), pickItem: (onPick) => openItemLibrary({ doc: document, who: "char", pick: true, onAdd(item) { onPick(item); return `${item.name} attached.`; } }) });
 async function openLibrary() {
   await loadName();   // (the DM may have let them in since this page opened)
-  if (playing.campaign) { toast(`This character is in ${playing.campaign} now: your DM keeps your inventory there.`); return; }
+  if (playing.campaign && !playing.s0) { toast(`This character is in ${playing.campaign} now: your DM keeps your inventory there.`); return; }
   openItemLibrary({ doc: document, who: "char",
     onAdd(item, { pay }) {
       const c = charOf(store.view), cost = (Number(item.price) || 0) * item.qty;
@@ -82,7 +83,8 @@ async function loadName() {
     $("#charName").textContent = name;
     document.title = `${name} · DM Table`;
     const mine = (r.playing || []).filter((p) => p.charId === id);
-    const next = { campaign: mine.find((p) => p.status === "active")?.campaign || "", pending: mine.find((p) => p.status === "pending")?.campaign || "" };
+    const act = mine.find((p) => p.status === "active");
+    const next = { campaign: act?.campaign || "", pending: mine.find((p) => p.status === "pending")?.campaign || "", s0: act?.stage === "s0" };
     if (JSON.stringify(next) !== JSON.stringify(playing)) { playing = next; charApi.redraw(); }
   } catch (err) {
     if (err.status === 401) { clearAccount(); location.replace("/"); }

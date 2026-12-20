@@ -90,6 +90,12 @@ const mv = new MapView($("#stage"), {
     checkOA(id, [from, [x, y]]);
   },
   onSelect(id) { select(id); },
+  onRotate(id, deg) {   // dragged the round handle above the selected token
+    const e = ent(id);
+    if (!e) return;
+    e.rot = deg;
+    changed();
+  },
   onResize(id, p) {   // dragged a handle on the selected token
     const e = ent(id);
     if (!e) return;
@@ -875,6 +881,9 @@ function editToken(id) {
         <input id="f_size" name="size" type="number" min="${PERSON_MIN}" max="${PERSON_MAX}" step="any" list="sizeList" value="${e.size || 1}">
         <datalist id="sizeList">${sizes.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</datalist>
         <small class="hint">Any size you like. 1 is Medium, 2 Large, 3 Huge. You can also drag the corner handle on the map.</small></div>
+      <div class="field" data-grp="people"><label for="f_face">Facing (degrees)</label>
+        <input id="f_face" name="face" type="number" min="0" max="359" step="15" value="${e.type !== "object" && e.rot != null ? Math.round(e.rot) % 360 : ""}" placeholder="Not set">
+        <small class="hint">0 faces the top of the map, 90 the right. Leave it empty for no facing marker. On the map, select the token and drag the round handle above it, or press R (Shift+R turns the other way).</small></div>
       <div data-grp="object">
         <div class="row">
           <div class="field"><label for="f_shape">Shape</label><select id="f_shape" name="shape">
@@ -943,7 +952,8 @@ function editToken(id) {
         e.h = clamp(Number(d.h) || 1, OBJECT_MIN, OBJECT_MAX);
         e.rot = (((Math.round(Number(d.rot)) || 0) % 360) + 360) % 360;
         e.noLabel = d.noLabel === "on";
-      }
+      } else if (d.face === "" || d.face === undefined) delete e.rot;
+      else e.rot = (((Math.round(Number(d.face)) || 0) % 360) + 360) % 360;
       e.hp = d.hp === "" ? null : Number(d.hp);
       e.maxHp = d.maxHp === "" ? null : Number(d.maxHp);
       if (d.speed === "" || d.speed === undefined) delete e.speed; else e.speed = clamp(Number(d.speed) || 0, 0, 300);
@@ -1199,7 +1209,7 @@ function renderTokens() {
       ${e.hidden && e.pdc != null && e.pdc !== "" ? `<small class="dcnote" title="Perception DC to notice it">DC ${esc(e.pdc)}</small>` : ""}
       ${e.hidden && e.noticed ? `<small class="noticed-tag" title="Spotted with a Perception check">Noticed by ${esc(e.noticed.by)} (${esc(e.noticed.roll)})</small><button class="btn small primary" data-act="reveal">Reveal</button>` : ""}
       <button class="btn small ghost" data-act="vis" aria-pressed="${!!e.hidden}">${e.hidden ? "Hidden" : "Visible"}</button>
-      ${e.type === "object" ? `<button class="btn small ghost" data-act="rot" aria-label="Turn ${esc(e.name)} 90 degrees" title="Turn 90°">↻</button>` : ""}
+<button class="btn small ghost" data-act="rot" aria-label="Turn ${esc(e.name)} ${e.type === "object" ? 90 : 45} degrees" title="Turn ${e.type === "object" ? 90 : 45}°">↻</button>
       <button class="btn small ghost" data-act="init" aria-pressed="${inInit}">Init</button>
       ${e.cid ? '<button class="btn small ghost" data-act="stats" title="Show its stat block">Stats</button>' : ""}
       ${e.type === "pc" ? '<button class="btn small ghost" data-act="sheet" title="Show this character\'s stats, abilities and spells">Sheet</button>' : ""}
@@ -1207,6 +1217,20 @@ function renderTokens() {
     </li>`;
   }).join("") || '<li class="empty">No tokens yet. Add your players first.</li>';
 }
+/* Turning a token: objects a quarter turn, creatures 45° (their facing). */
+function turnToken(e, dir) {
+  const step = e.type === "object" ? 90 : 45;
+  e.rot = ((((Math.round(Number(e.rot)) || 0) + dir * step) % 360) + 360) % 360;
+  changed();
+}
+document.addEventListener("keydown", (ev) => {
+  if ((ev.key !== "r" && ev.key !== "R") || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (ev.target.closest?.("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open]")) return;
+  const e = selId ? ent(selId) : null;
+  if (!e) return;
+  ev.preventDefault();
+  turnToken(e, ev.shiftKey ? -1 : 1);
+});
 $("#tokList").addEventListener("click", (ev) => {
   const b = ev.target.closest("[data-act]");
   const row = ev.target.closest(".trow");
@@ -1217,7 +1241,7 @@ $("#tokList").addEventListener("click", (ev) => {
   switch (b.dataset.act) {
     case "focus": select(id); mv.focus(id); break;
     case "vis": e.hidden = !e.hidden; changed(); break;
-    case "rot": e.rot = (((Math.round(e.rot) || 0) + 90) % 360); changed(); break;
+    case "rot": turnToken(e, 1); break;
     case "init":
       if (state.init.list.some((i) => i.id === id)) removeFromInit(id, true);
       else { addToInit(id); changed(); }
@@ -1362,7 +1386,7 @@ function syncAllGear() {
   for (const [pid, o] of sheets) {
     if (!o?.store?.loaded) continue;
     const own = charOf(o.store.view).items || [];
-    if (own.length && ent(pid)) {
+    if (own.length && ent(pid) && state.stage !== "s0") {   // (in Session 0 their picks stay on their sheet until Session 1)
       const inv = (state.inv[pid] ||= []), have = new Set(inv.map((x) => x.id));
       const fresh = own.filter((it) => !have.has(it.id));
       if (fresh.length) { inv.push(...fresh.map((it) => { const c = clone(it); delete c.use; if (overCap(c, state.rules?.itemCap)) c.held = true; return c; })); importing = true; changed(); toast(`${ent(pid).name} brought ${fresh.length === 1 ? fresh[0].name : `${fresh.length} items`}: in their inventory now.`); }
@@ -2824,7 +2848,8 @@ const RULES = [
   ["homebrew", "Homebrew needs my approval: weapons, shields and foci a player makes (homebrew or magic), races of their own, homebrew feats, and classes or subclasses they type in", false],
 ];
 const ruleOn = (k, dflt) => (state.rules && k in state.rules ? !!state.rules[k] : dflt);
-const HB_KIND = { gear: "Weapon or gear", race: "Race of their own", feat: "Homebrew feat", class: "Class or subclass typed in", request: "Asks to multiclass" };
+const HB_KIND = { gear: "Weapon or gear", race: "Race of their own", feat: "Homebrew feat", class: "Class or subclass typed in", request: "Asks to multiclass",
+  s0item: "Session 0: asks for an item", s0homebrew: "Session 0: asks for a homebrew option", s0story: "Session 0: asks for a backstory tie" };
 async function loadHomebrew() {
   const out = [];
   await Promise.all(state.ents.filter((e) => e.type === "pc").map(async (e) => {
@@ -2835,7 +2860,11 @@ async function loadHomebrew() {
           : x.kind === "feat" ? `${o.text || "(no description)"}${[].concat(o.picks?.asi || [])[0] ? ` · +1 ${String([].concat(o.picks.asi)[0]).toUpperCase()}` : ""}` : "Typed in by the player: no features are applied for it.";
         out.push({ pid: e.id, who: e.name, kind: x.kind, key: x.key, label: x.label, st: o.hb ? hbState(o) : ruleOn("homebrew", false) ? "pending" : "approved", note: o.hb?.note || "", det, unstamped: !o.hb });
       }
-      for (const q of ch.requests || []) out.push({ pid: e.id, who: e.name, kind: "request", key: `req:${q.id}`, label: `Take ${q.cls}`, st: q.status, note: q.note || "", det: `Without ${prereqText(q.cls) || "the ability scores"}.` });
+      for (const q of ch.requests || []) {
+        if (q.kind === "multiclass") out.push({ pid: e.id, who: e.name, kind: "request", key: `req:${q.id}`, label: `Take ${q.cls}`, st: q.status, note: q.note || "", det: `Without ${prereqText(q.cls) || "the ability scores"}.` });
+        else out.push({ pid: e.id, who: e.name, kind: `s0${q.kind}`, key: `req:${q.id}`, label: q.item ? q.item.name : q.kind === "story" ? "A backstory tie" : q.kind === "homebrew" ? "A homebrew option" : "An item",
+          st: q.status, note: q.note || "", det: [q.item ? `${[q.item.rarity, q.item.attune ? "requires attunement" : ""].filter(Boolean).join(", ")}${q.item.note ? ` · ${q.item.note.slice(0, 200)}` : ""}` : "", q.text].filter(Boolean).join(" — ") || "(no details)", item: q.item || null });
+      }
     } catch {}
   }));
   return out.sort((a, b) => (a.st === "pending" ? 0 : a.st === "changes" ? 1 : 2) - (b.st === "pending" ? 0 : b.st === "changes" ? 1 : 2));
@@ -2862,7 +2891,7 @@ async function decideHomebrew(pid, key, action, note) {
 async function refreshSettingsBadge() {
   if (document.hidden || !state?.ents) return;
   const waiting = (await loadHomebrew()).filter((x) => x.st === "pending").length + heldItems().length;
-  $("#settingsBtn").textContent = waiting ? `Settings (${waiting})` : "Settings";
+  $("#settingsBtn").textContent = `${state.stage === "s0" ? "Session 0 · " : ""}${waiting ? `Settings (${waiting})` : "Settings"}`;
   $("#settingsBtn").classList.toggle("primary", !!waiting);
 }
 setInterval(() => refreshSettingsBadge().catch(() => {}), 20000);
@@ -2879,9 +2908,10 @@ function openSettings() {
       <textarea data-hbnote rows="2" maxlength="300" placeholder="A note for the player: a reason, or the changes you'd like">${esc(x.note)}</textarea>
       <div class="atkbtns"><button type="button" class="btn small primary" data-hb="approve">Approve</button><button type="button" class="btn small" data-hb="changes">Suggest changes</button><button type="button" class="btn small ghost" data-hb="veto">Veto</button></div>
     </div>`;
+  let lastList = [];
   const fill = async (root) => {
     const box = root.querySelector("[data-hblist]");
-    const list = await loadHomebrew().catch(() => []);
+    const list = lastList = await loadHomebrew().catch(() => []);
     const waiting = list.filter((x) => x.st === "pending").length;
     root.querySelector("[data-hbcount]").textContent = waiting ? `${waiting} waiting` : "nothing waiting";
     box.innerHTML = list.length ? list.map(hbRow).join("") : '<p class="empty">No homebrew or requests from your players.</p>';
@@ -2893,6 +2923,14 @@ function openSettings() {
   openDlg(`
     <form class="setform">
       <h2>Campaign settings</h2>
+      <fieldset class="setgroup"><legend>Campaign stage</legend>
+        ${state.stage === "s0" ? `<p><b>Session 0.</b> Players can still change anything on their sheets, re-roll ability scores, pick gear from the item library (it stays on their sheets until Session 1), swap to another of their characters, and send you requests for items, homebrew options and backstory ties (below).</p>
+          <div class="atkbtns"><button type="button" class="btn primary" data-stage="live">Start Session 1</button></div>
+          <p class="hint">Starting Session 1 moves the gear players picked into your Inventory (anything rarer than the limit below waits for you), and closes the library, swapping, re-rolling and new requests. Requests already sent stay here for you to answer.</p>`
+        : `<p><b>In play.</b> Players' inventories are yours, and Session 0 requests are closed.</p>
+          <div class="atkbtns"><button type="button" class="btn small" data-stage="s0">Back to Session 0</button></div>
+          <p class="hint">Back in Session 0, players can pick gear, swap characters, re-roll and send requests again. What's already in your Inventory stays there.</p>`}
+      </fieldset>
       <fieldset class="setgroup"><legend>Rules</legend>
         ${RULES.map(([k, label, dflt]) => `<label class="check"><input type="checkbox" data-rule="${k}" ${ruleOn(k, dflt) ? "checked" : ""}> ${esc(label)}</label>`).join("")}
         <p class="hint">Players see these on their sheets. Multiclassing happens when you level a character up (choose the class gaining the level), or on their sheet with "Add a class".</p>
@@ -2919,7 +2957,7 @@ function openSettings() {
       if (!k) return;
       if (k === "homebrew" && !e.target.checked) {   // turning approvals off: whatever is waiting is allowed
         if (!confirm("Turn off homebrew approval? Anything still waiting (or turned down) is approved, so it works.")) { e.target.checked = true; return; }
-        for (const x of (await loadHomebrew()).filter((i) => i.st !== "approved" && i.kind !== "request")) await decideHomebrew(x.pid, x.key, "approve", "").catch(() => {});
+        for (const x of (await loadHomebrew()).filter((i) => i.st !== "approved" && i.kind !== "request" && !i.kind.startsWith("s0"))) await decideHomebrew(x.pid, x.key, "approve", "").catch(() => {});
       }
       state.rules = { ...(state.rules || {}), multiclass: ruleOn("multiclass", true), mcPrereq: ruleOn("mcPrereq", true), homebrew: ruleOn("homebrew", false), [k]: e.target.checked };
       changed();
@@ -2927,6 +2965,17 @@ function openSettings() {
       fill(root); refreshSettingsBadge().catch(() => {});
     });
     root.addEventListener("click", async (e) => {
+      const sg = e.target.closest("[data-stage]");
+      if (sg) {
+        const to = sg.dataset.stage;
+        if (to === "live" && !confirm("Start Session 1? The gear your players picked moves into your Inventory, and they can no longer pick gear from the library, swap characters, re-roll ability scores or send new Session 0 requests.")) return;
+        if (to === "s0") state.stage = "s0"; else delete state.stage;
+        changed();
+        if (to === "live") { renderParty(); syncAllGear(); }   // (every player's sheet loads, and the gear they picked comes over as it does)
+        toast(to === "live" ? "Session 1 has started." : "Back in Session 0.");
+        dlg.close(); openSettings(); refreshSettingsBadge().catch(() => {});
+        return;
+      }
       const hb = e.target.closest("[data-held]");
       if (hb) {
         const row = hb.closest(".hbrow"), list = state.inv[row.dataset.owner] || [], it = list.find((x) => x.id === row.dataset.iid);
@@ -2941,7 +2990,15 @@ function openSettings() {
       const row = b.closest(".hbrow"), note = row.querySelector("[data-hbnote]").value.trim(), act = b.dataset.hb;
       if (act === "changes" && !note) { toast("Write the changes you'd like in the note first."); row.querySelector("[data-hbnote]").focus(); return; }
       b.disabled = true;
-      try { await decideHomebrew(row.dataset.pid, row.dataset.key, act, note); toast(act === "approve" ? "Approved." : act === "veto" ? "Vetoed." : "Sent your suggestions."); }
+      try {
+        const x = lastList.find((i) => i.pid === row.dataset.pid && i.key === row.dataset.key);
+        await decideHomebrew(row.dataset.pid, row.dataset.key, act, note);
+        if (act === "approve" && x?.item && x.st !== "approved" && ent(row.dataset.pid)) {   // an approved item request: into their Inventory column
+          const it = clone(x.item); it.id = uid(); delete it.held; delete it.use;
+          (state.inv[row.dataset.pid] ||= []).push(it); changed();
+          toast(`Approved: ${it.name} is in ${ent(row.dataset.pid).name}'s inventory.`);
+        } else toast(act === "approve" ? "Approved." : act === "veto" ? "Vetoed." : "Sent your suggestions.");
+      }
       catch (err) { toast(err.message || "That didn't save."); }
       fill(root); refreshSettingsBadge().catch(() => {});
     });

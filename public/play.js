@@ -1,4 +1,5 @@
-import { itemMetaHTML, priceOf, priceText, coinsText, coinsCp, COIN_CP, noteHTML, overCap } from "./npcgear.js";
+import { itemMetaHTML, priceOf, priceText, coinsText, coinsCp, COIN_CP, noteHTML, overCap, addOwnItem, ITEMS_MAX, payCoins } from "./npcgear.js";
+import { openItemLibrary } from "./itemlib.js";
 import { openActionDialog } from "./actions.js";
 import { openPanoOverlay } from "./panoview.js";
 import { pcFromSheet, parseBonus } from "./actionrules.js";
@@ -8,7 +9,10 @@ import { splitPop, openTab } from "./popmenu.js";
 import { mountRoller, rand } from "./dice.js";
 import { SheetStore, mountBook, mountNotes } from "./sheet.js";
 import { mountChar, charOf } from "./charsheet.js";
-import { gearSummary, syncGearFromItems, gearAttack, weaponOf } from "./gear.js";
+import { gearSummary, syncGearFromItems, gearAttack, weaponOf, acOf } from "./gear.js";
+import { effAbilities } from "./races.js";
+import { whoText, totalLevel } from "./multiclass.js";
+import { passiveOf } from "./subeffects.js";
 import { engagedIds } from "./engage.js";
 import { placeArea } from "./aoeui.js";
 import { ridersFor } from "./riders.js";
@@ -36,8 +40,8 @@ if (PVIEW) document.body.dataset.pview = PVIEW;
 $("#pcode").textContent = room;
 
 const EMPTY_MAP = "Waiting for the DM to show the map…";
-const TITLES = { init: "Initiative", goals: "Goals", camp: "Campaign", inv: "Items", shop: "Shop", char: "Character sheet", spells: "Spells", notes: "Notes", dice: "Dice" };
-const PANES = { init: "sheetBody", goals: "sheetBody", camp: "campBody", inv: "sheetBody", shop: "sheetBody", char: "charBody", spells: "spellBody", notes: "noteBody", dice: "diceBody" };
+const TITLES = { party: "Party", init: "Initiative", goals: "Goals", camp: "Campaign", inv: "Items", shop: "Shop", char: "Character sheet", spells: "Spells", notes: "Notes", dice: "Dice" };
+const PANES = { party: "sheetBody", init: "sheetBody", goals: "sheetBody", camp: "campBody", inv: "sheetBody", shop: "sheetBody", char: "charBody", spells: "spellBody", notes: "noteBody", dice: "diceBody" };
 
 let st = null, rev = "", ft = 0, pt = 0, feed = null, sheet = null, sheetKey = "", initMsg = "";
 let mod = parseInt(localStorage.getItem("mod:" + room)) || 0;
@@ -615,7 +619,9 @@ function bindStore() {
   store = new SheetStore(room, me, auth());
   store.subscribe(() => { if (store.status === "auth") logout("Your login changed, so please sign in again."); else { queueMicrotask(syncMyGear); queueMicrotask(syncOA); } });   // (gear the DM gave follows once the sheet is loaded)
   for (const [sel, mount, opts] of [
-    ["#charBody", mountChar, { hp: hpOpts, onRoll: sheetRoll, onUse: (a) => useAction("attack", a), rules: () => st?.rules || {} }],
+    ["#charBody", mountChar, { hp: hpOpts, onRoll: sheetRoll, onUse: (a) => useAction("attack", a), rules: () => st?.rules || {},
+      stage: () => (st ? (st.stage === "s0" ? "s0" : "live") : ""), pickItem: pickRequestItem,
+      equipment: { status: () => ({ campaign: "this campaign", s0: st?.stage === "s0" }), openLibrary: openGearLibrary } }],
     ["#spellBody", mountBook, { canEdit: true, library, onCast: (sp) => useAction("spell", sp) }],
     ["#noteBody", mountNotes, { canEdit: true }],
   ]) {
@@ -649,7 +655,8 @@ function renderSheet(force) {
 
   const pcs = st.ents.filter((e) => e.type === "pc");
   const key = sheet + JSON.stringify(
-    sheet === "init" ? [st.init, st.ents.map((e) => [e.id, e.name, e.hp, e.maxHp, e.down]), me, initMsg]
+    sheet === "party" ? [partyAt, pcs.map((e) => [e.id, e.name, e.hp, e.maxHp, e.down]), me]
+    : sheet === "init" ? [st.init, st.ents.map((e) => [e.id, e.name, e.hp, e.maxHp, e.down]), me, initMsg]
     : sheet === "goals" ? st.objectives || []
     : sheet === "shop" ? [st.shopView || [], me, [...pendingBuys.entries()], me && store?.loaded ? charOf(store.view).coins : null]
     : [st.inv, pcs.map((p) => [p.id, p.name]), me]);
@@ -660,7 +667,10 @@ function renderSheet(force) {
   sheetKey = key;
 
   const body = $("#sheetBody");
-  if (sheet === "init") {
+  if (sheet === "party") {
+    if (Date.now() - partyAt > 10000) loadParty();
+    body.innerHTML = partyHTML(pcs);
+  } else if (sheet === "init") {
     const I = st.init;
     const byId = new Map(st.ents.map((e) => [e.id, e]));
     const rows = I.list.map((it) => {
@@ -943,6 +953,71 @@ let timer;
 const schedule = () => { clearTimeout(timer); timer = setTimeout(poll, 2000); };
 
 /* ---------- weapons, shields and foci the DM gives this character appear on their sheet ---------- */
+/* Session 0: picking gear from the item library (it stays on the sheet until the DM starts Session 1), and attaching an item to a request. */
+function openGearLibrary() {
+  if (st?.stage !== "s0") { mapMsg("Session 1 has started: your DM keeps your inventory now."); return; }
+  openItemLibrary({ doc: document, who: "char",
+    onAdd(item, { pay }) {
+      if (!store) throw new Error("Log in as your character first.");
+      const c = charOf(store.view), cost = (Number(item.price) || 0) * item.qty;
+      if ((c.items || []).length >= ITEMS_MAX) throw new Error(`That's the most items a character can carry here (${ITEMS_MAX}).`);
+      if (item.gear && (c.gear || []).length >= 30) throw new Error("Your sheet already has 30 weapons, shields and foci. Remove one under Weapons and attacks first.");
+      if (pay && cost && !payCoins(c.coins, cost, item.coin)) throw new Error(`Not enough coins: that's ${priceText(cost, item.coin)}, and you have ${coinsText(c.coins)}.`);
+      store.mutate((d) => {
+        const ch = charOf(d);
+        if ((ch.items || []).some((x) => x.id === item.id)) return;
+        if (pay && cost) { const left = payCoins(ch.coins, cost, item.coin); if (!left) return; Object.assign(ch.coins, left); }
+        addOwnItem(ch, item);
+      });
+      const late = overCap(item, st?.rules?.itemCap) ? " It's rarer than this campaign allows, so it waits for your DM when Session 1 starts." : "";
+      return `${item.name}${item.qty > 1 ? ` ×${item.qty}` : ""} added to your equipment.${pay && cost ? ` You paid ${priceText(cost, item.coin)}.` : ""}${late}`;
+    } });
+}
+function pickRequestItem(onPick) {
+  openItemLibrary({ doc: document, who: "char", pick: true, onAdd(item) { onPick(item); return `${item.name} attached.`; } });
+}
+
+/* ---------- the Party tab: everyone's character at a glance (what a party would know about each other) ---------- */
+let partyData = null, partyAt = 0, partyBusy = false;
+async function loadParty() {
+  if (partyBusy) return;
+  partyBusy = true;
+  try { partyData = (await call(`party/${room}`)).pcs || []; partyAt = Date.now(); renderSheet(true); }
+  catch { partyAt = Date.now() - 5000; }   // (try again in a few seconds)
+  partyBusy = false;
+}
+const sgn = (n) => (n >= 0 ? `+${n}` : `${n}`);
+function partyHTML(pcs) {
+  if (!pcs.length) return '<p class="empty">No player characters on the map yet.</p>';
+  if (!partyData) return '<p class="empty">Loading the party…</p>';
+  const cards = pcs.map((e) => {
+    const c = charOf({ char: JSON.parse(JSON.stringify(partyData.find((x) => x.id === e.id)?.char || {})) });
+    let ac = c.combat.ac, ab = c.abilities, pp = "";
+    try { ac = acOf(c).ac; } catch {}
+    try { ab = effAbilities(c); } catch {}
+    try { pp = passiveOf(c); } catch {}
+    const lvl = (() => { try { return totalLevel(c); } catch { return c.info.level; } })();
+    const cls = (() => { try { return whoText(c); } catch { return ""; } })() || c.info.class;
+    const line = [c.info.race, cls ? `${cls} ${lvl}` : `Level ${lvl}`, c.info.background].filter(Boolean).join(" · ");
+    const hpTxt = e.maxHp != null || e.hp != null ? `${e.hp ?? "?"} / ${e.maxHp ?? "?"}` : c.combat.maxHp != null ? `${c.combat.maxHp}` : "–";
+    const gear = (c.gear || []).filter((g) => g.equipped !== false).map((g) => g.name).filter(Boolean);
+    const feats = (c.feats || []).map((f) => f.name).filter(Boolean);
+    const saves = Object.entries(c.saves || {}).filter(([, v]) => v).map(([k]) => k.toUpperCase());
+    return `<article class="pmate ${e.id === me ? "me" : ""} ${e.down ? "down" : ""}">
+      <h4>${esc(e.name)}${e.id === me ? " <small>(you)</small>" : ""}${e.down ? ' <small class="downtag">down</small>' : ""}</h4>
+      ${e.player || c.info.player ? `<p class="hint">Played by ${esc(e.player || c.info.player)}</p>` : ""}
+      ${line ? `<p class="pline">${esc(line)}</p>` : ""}
+      <div class="pstats"><span><small>AC</small><b>${esc(ac ?? "–")}</b></span><span><small>HP</small><b>${esc(hpTxt)}</b></span><span><small>Speed</small><b>${esc(c.combat.speed || "–")}</b></span>${pp !== "" ? `<span title="Passive Perception"><small>Perception</small><b>${pp}</b></span>` : ""}</div>
+      <div class="pabil">${["str", "dex", "con", "int", "wis", "cha"].map((k) => { const v = Number(ab?.[k]) || 10; return `<span><small>${k.toUpperCase()}</small><b>${v}</b><small>${sgn(Math.floor((v - 10) / 2))}</small></span>`; }).join("")}</div>
+      ${saves.length ? `<p class="hint">Saving throws: ${esc(saves.join(", "))}</p>` : ""}
+      ${gear.length ? `<p class="hint">Gear: ${esc(gear.join(", "))}</p>` : ""}
+      ${feats.length ? `<p class="hint">Feats: ${esc(feats.join(", "))}</p>` : ""}
+    </article>`;
+  }).join("");
+  return `<p class="hint">Everyone's character at a glance. Backstories, coins, notes and spells stay private.</p><div class="partygrid">${cards}</div>`;
+}
+setInterval(() => { if (sheet === "party" && !pageHidden() && Date.now() - partyAt > 15000) loadParty(); }, 5000);
+
 function syncMyGear() {
   if (!store || !store.loaded || !st?.inv) return;
   const items = [...(st.inv[me] || []).filter((x) => !x.held), ...(charOf(store.view).items || []).filter((x) => !overCap(x, st.rules?.itemCap))], probe = JSON.parse(JSON.stringify(charOf(store.view)));   // (their own equipment, until the DM's page moves it into the inventory)
@@ -1071,8 +1146,10 @@ async function poll() {
     const r = await call(`state/${room}?rev=${rev}&ft=${ft}&pt=${pt}&fx=${fxSeq}`);
     $("#conn").classList.remove("off");
     if (!r.unchanged) {
-      const first = !st;
+      const first = !st, stageWas = st?.stage;
       st = r.state; rev = st.rev;
+      if (stageWas !== st.stage) charUI?.redraw?.();
+      if (!first && stageWas !== st.stage) { mapMsg(st.stage === "s0" ? "Your DM moved the campaign back to Session 0." : "Session 1 has started!"); }
       feed = r.feed || null;
       ft = feed && feed.length ? feed[0].t : 0;
       const live = r.pings || [];

@@ -1,4 +1,4 @@
-import { hbActive, hbState, gearNeedsOk, raceNeedsOk, classNeedsOk } from "./homebrew.js";
+import { hbActive, hbState, gearNeedsOk, raceNeedsOk, classNeedsOk, REQ_KINDS } from "./homebrew.js";
 import { classList, levelIn, totalLevel, setClasses, canAddClass, prereqText, whoText, hitDiceText } from "./multiclass.js";
 import { classInfo } from "./levelup.js";
 import { CLASS_FEATURES, classEffects, classEffectText, classResources, spend, rest, rageDamage, sneakDice, martialDie } from "./classfeatures.js";
@@ -145,8 +145,12 @@ const STATUS = { saved: "Saved", saving: "Saving…", error: "Offline, retrying�
 /* hp: optional { get() -> {hp, maxHp, pending}, set(hp, maxHp) -> Promise<string> }. Players use it to
    send HP changes to the DM. The DM edits HP from the initiative list, so passes nothing. */
 /* equipment (the character's own page only): { status() -> { campaign: name it's playing in, pending: name it asked to join },
-   openLibrary() } — the Equipment section, with the item library while the character isn't in a campaign. */
-export function mountChar(root, store, { hp = null, onRoll = null, onUse = null, rules = null, equipment = null } = {}) {
+   openLibrary() } — the Equipment section, with the item library while the character isn't in a campaign (or its campaign is in
+   Session 0: status() also says { s0: true }).
+   stage(): the character's campaign: "s0" (Session 0: requests to the DM, re-rolling ability scores), "live", or "" (not in one).
+   pickItem(onPick): opens the item library to attach an item to a Session 0 request. */
+export function mountChar(root, store, { hp = null, onRoll = null, onUse = null, rules = null, equipment = null, stage = null, pickItem = null } = {}) {
+  const stageNow = () => (typeof stage === "function" ? stage() : stage) || "";
   const rulesNow = () => (typeof rules === "function" ? rules() : rules) || null;   // the campaign's rules (multiclassing...), if this is in a campaign
   /* Where a piece of homebrew stands with the DM (nothing is shown when approvals are off and it was never sent). */
   const hbLine = (x, needs = true) => {
@@ -159,9 +163,10 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
     if (st === "changes") return `<p class="hbst chg">Your DM suggests changes${note ? `: ${note}` : "."} Change it and it goes back to them.</p>`;
     return '<p class="hbst wait">Homebrew: waiting for your DM to approve it. Until then it does nothing.</p>';
   };
-  const open = new Set(["basics", "combat", "abilities"]);
+  const open = new Set(["s0", "basics", "combat", "abilities"]);
   const openItems = new Set();   // equipment whose description is showing
-  let hpMsg = "", eqMsg = "";
+  let hpMsg = "", eqMsg = "", s0Msg = "";
+  let s0Draft = { kind: "item", text: "", item: null };   // a Session 0 request being written
   let lastRoll = null, how = "normal", lastAtk = null;   // the roll bar: last result, advantage setting, last attack roll
 
   /* Class and subclass: choose from the lists, or "Other" and type your own. Whatever was already typed in the Class box is kept:
@@ -308,6 +313,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
   /* Rolling ability scores (4d6, drop the lowest) or the standard array, then choosing which score goes where. */
   let abGen = null;   // { how, vals: [{ v, detail }], assign: ["str", ...] }
   const abilityGen = () => {
+    if (!abGen && stageNow() === "live") return "";   // (once the campaign is past Session 0, scores change by leveling up)
     if (!abGen) return `<div class="abtools"><button type="button" class="btn small" data-act="abroll">Roll ability scores (4d6, drop the lowest)</button>
       <button type="button" class="btn small ghost" data-act="abarray">Standard array (15, 14, 13, 12, 10, 8)</button></div>`;
     return `<div class="abgen"><p class="hint">${abGen.how === "roll" ? "Rolled (your DM sees the roll)" : "The standard array"}. Choose where each one goes; these are your base scores, and your race's bonuses are added on top.</p>
@@ -462,7 +468,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
     /* the character's own equipment (only on their own page): from the item library, or typed in, until they join a campaign */
     const equip = (() => {
       if (!equipment) return "";
-      const st = equipment.status?.() || {}, locked = !!st.campaign, items = c.items || [];
+      const st = equipment.status?.() || {}, locked = !!st.campaign && !st.s0, items = c.items || [];
       const rows = items.map((it) => {
         const meta = itemMetaHTML(it), shown = openItems.has(it.id);
         return `<li class="eqrow" data-iid="${esc(it.id)}">
@@ -473,7 +479,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
       }).join("");
       const say = locked
         ? `<p class="hint eqcamp">You're playing this character in <b>${esc(st.campaign)}</b>, so your DM keeps your inventory there: you'll find your things on the table's page.${items.length ? " These are on their way into it." : ""}</p>`
-        : `<p class="hint">What your character carries. Weapons, shields and foci also show under Weapons and attacks. A DM can set how rare the items you bring into their campaign can be; anything rarer waits for them.${st.pending ? ` You've asked to join <b>${esc(st.pending)}</b>: when the DM lets you in, all of this moves into your inventory there.` : " When you join a campaign, all of this moves into your inventory there."}</p>`;
+        : `<p class="hint">${st.s0 ? "<b>Session 0:</b> pick your gear here. It moves into your DM's inventory when Session 1 starts; anything rarer than the campaign allows waits for your DM then. " : ""}What your character carries. Weapons, shields and foci also show under Weapons and attacks. A DM can set how rare the items you bring into their campaign can be; anything rarer waits for them.${st.pending ? ` You've asked to join <b>${esc(st.pending)}</b>: when the DM lets you in, all of this moves into your inventory there.` : " When you join a campaign, all of this moves into your inventory there."}</p>`;
       return section("equip", `Equipment${items.length ? ` (${items.length})` : ""}`, `${say}
         ${rows || !locked ? `<ul class="eqlist">${rows || '<li class="empty">Nothing yet.</li>'}</ul>` : ""}
         ${locked ? "" : `<div class="eqadd">${items.length < ITEMS_MAX ? `<button type="button" class="btn small primary" data-act="eqlib">Item library…</button>
@@ -481,9 +487,37 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
           <p class="msg" data-eqmsg role="status">${esc(eqMsg)}</p>`}`);
     })();
 
+    const s0box = (() => {
+      const st = stageNow(), reqs = (c.requests || []).filter((q) => q.kind !== "multiclass");
+      if (st !== "s0" && !(st && reqs.length)) return "";
+      const stat = (q) => q.status === "approved" ? `<p class="hbst ok">Approved${q.note ? `: ${esc(q.note)}` : "."}${q.kind === "item" && q.item ? " It goes into your inventory." : ""}</p>`
+        : q.status === "vetoed" ? `<p class="hbst no">Your DM said no${q.note ? `: ${esc(q.note)}` : "."}</p>`
+        : q.status === "changes" ? `<p class="hbst chg">Your DM suggests changes${q.note ? `: ${esc(q.note)}` : "."} Withdraw it and send a new one.</p>`
+        : '<p class="hbst wait">Waiting for your DM.</p>';
+      const rows = reqs.map((q) => `<li class="s0req" data-rid="${esc(q.id)}"><div><b>${esc(REQ_KINDS[q.kind] || "A request")}</b>${q.item ? ` · ${esc(q.item.name)}${itemMetaHTML(q.item) ? ` <span class="imeta">${itemMetaHTML(q.item)}</span>` : ""}` : ""}
+          ${q.text ? `<p class="s0text">${esc(q.text)}</p>` : ""}${stat(q)}</div>
+          ${st === "s0" && q.status !== "approved" ? `<button type="button" class="btn small ghost" data-act="s0del" aria-label="Withdraw this request">Withdraw</button>` : ""}</li>`).join("");
+      const tips = { item: "Any item, including ones rarer than the campaign allows. Pick it from the item library or describe it.", homebrew: "A race or species, subclass, feat or spell that isn't in the rules. Describe what it does.", story: "A connection to the campaign's world, its people, or another player's character." };
+      const ph = { item: "Why your character has it, or describe the item", homebrew: "What it is and what it does", story: "Who or what, and how they're connected" };
+      const form = st !== "s0" ? "<p class=\"hint\">Session 1 has started: you can't send new requests, but your DM can still answer these.</p>"
+        : reqs.length >= 25 ? "<p class=\"hint\">That's as many requests as one character can have. Withdraw one to send another.</p>" : `
+        <div class="s0form">
+          <label class="cf"><span>Ask for</span><select data-s0="kind">${Object.entries(REQ_KINDS).map(([k, l]) => `<option value="${k}" ${s0Draft.kind === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+          <p class="hint">${tips[s0Draft.kind]}</p>
+          ${s0Draft.kind === "item" ? `<div class="s0pick">${s0Draft.item ? `<span class="s0item"><b>${esc(s0Draft.item.name)}</b> ${itemMetaHTML(s0Draft.item)} <button type="button" class="x" data-act="s0unpick" aria-label="Remove the item">×</button></span>` : ""}
+            ${pickItem ? `<button type="button" class="btn small" data-act="s0pick">${s0Draft.item ? "Pick another…" : "Pick from the item library…"}</button>` : ""}</div>` : ""}
+          <textarea data-s0="text" rows="3" maxlength="600" placeholder="${ph[s0Draft.kind]}" aria-label="Your request">${esc(s0Draft.text)}</textarea>
+          <div class="atkbtns"><button type="button" class="btn small primary" data-act="s0send">Send to your DM</button></div>
+          <p class="msg" data-s0msg role="status">${esc(s0Msg)}</p></div>`;
+      const intro = st === "s0" ? "<p class=\"hint\">Your DM is still setting this campaign up. Until Session 1 you can change anything on your sheet, re-roll your ability scores, pick gear from the item library under Equipment, swap to another of your characters from your home page, and ask your DM for things here.</p>" : "";
+      const waiting = reqs.filter((q) => q.status === "pending").length;
+      return section("s0", `Session 0${waiting ? ` (${waiting} waiting)` : ""}`, `${intro}${rows ? `<ul class="s0list">${rows}</ul>` : ""}${form}`);
+    })();
+
     root.innerHTML = `
       <div class="bookhead"><h3>Character sheet</h3><span class="sync" data-status>${STATUS[store.status]}</span></div>
       ${rollbarHTML()}
+      ${s0box}
       ${section("basics", "Basics", basics)}
       ${rv ? section("race", "Racial traits", raceBox(c, rv)) : ""}
       ${classBox(c)}
@@ -644,7 +678,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
     const options = canMc ? CLASS_LIST.filter((n) => !list.some((e) => e.cls === n)).map((n) => { const ok = canAddClass(c, ab, n, rules || {}, approvedClasses(c)).ok; return `<option value="${n}">${n}${ok ? "" : ` (needs ${prereqText(n)})`}</option>`; }).join("") : "";
     return `<div class="mcbox">${rows}<p class="mctotal">Character level <b>${totalLevel(c)}</b>${list.length > 1 ? ` · ${esc(whoText(c))}` : ""}</p>
       ${canMc ? `<label class="cf mcadd"><span>Multiclass</span><select data-mcnew aria-label="Add a class"><option value="">Add a class…</option>${options}</select></label>` : list.length && rules?.multiclass === false ? '<p class="hint">Multiclassing is turned off in this campaign.</p>' : ""}
-      ${(c.requests || []).map((q) => `<p class="hbst ${q.status === "approved" ? "ok" : q.status === "pending" ? "wait" : q.status === "vetoed" ? "no" : "chg"}">You asked your DM about taking ${esc(q.cls)}: ${q.status === "approved" ? "approved, you can add it" : q.status === "pending" ? "waiting for an answer" : q.status === "vetoed" ? "no" : "they suggest something else"}${q.note ? ` (${esc(q.note)})` : ""}.</p>`).join("")}
+      ${(c.requests || []).filter((q) => q.kind === "multiclass").map((q) => `<p class="hbst ${q.status === "approved" ? "ok" : q.status === "pending" ? "wait" : q.status === "vetoed" ? "no" : "chg"}">You asked your DM about taking ${esc(q.cls)}: ${q.status === "approved" ? "approved, you can add it" : q.status === "pending" ? "waiting for an answer" : q.status === "vetoed" ? "no" : "they suggest something else"}${q.note ? ` (${esc(q.note)})` : ""}.</p>`).join("")}
       <p class="msg" data-mcmsg role="status"></p></div>`;
   };
 
@@ -819,6 +853,11 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
 
   const onEdit = (e) => {
     const el = e.target;
+    if (el.dataset.s0 !== undefined) {   // the Session 0 request being written (kept here until it's sent)
+      if (el.dataset.s0 === "kind") { s0Draft.kind = el.value; if (el.value !== "item") s0Draft.item = null; s0Msg = ""; render(true); }
+      else s0Draft.text = el.value.slice(0, 600);
+      return;
+    }
     if (el.dataset.abas !== undefined) {
       if (e.type !== "change" || !abGen) return;
       const i = Number(el.dataset.abas), j = abGen.assign.indexOf(el.value);
@@ -965,6 +1004,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
       return;
     }
     if (act.startsWith("eq")) { equipAct(act, b); return; }
+    if (act.startsWith("s0")) { s0Act(act, b); return; }
     if (act === "skill") {
       const k = b.dataset.k;
       store.mutate((d) => {
@@ -984,6 +1024,34 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
       hpAction(act);
     }
   });
+
+  /* Session 0 requests */
+  function s0Act(act, b) {
+    if (act === "s0pick") {
+      pickItem?.((item) => { s0Draft.item = item; s0Msg = `${item.name} attached.`; open.add("s0"); render(true); });
+      return;
+    }
+    if (act === "s0unpick") { s0Draft.item = null; render(true); return; }
+    if (act === "s0del") {
+      const id = b.closest("[data-rid]")?.dataset.rid;
+      store.mutate((d) => { const ch = charOf(d); ch.requests = (ch.requests || []).filter((q) => q.id !== id); });
+      s0Msg = "Withdrawn.";
+      render(true);
+      return;
+    }
+    if (act === "s0send") {
+      if (stageNow() !== "s0") return;
+      const text = s0Draft.text.trim();
+      if (!text && !s0Draft.item) { s0Msg = s0Draft.kind === "item" ? "Pick an item or describe it first." : "Write your request first."; render(true); root.querySelector('[data-s0="text"]')?.focus(); return; }
+      const q = { id: uid().replace(/[^A-Za-z0-9]/g, "").slice(0, 16), kind: s0Draft.kind, text, status: "pending", note: "", t: Date.now() };
+      if (s0Draft.kind === "item" && s0Draft.item) q.item = s0Draft.item;
+      store.mutate((d) => { const ch = charOf(d); ch.requests = [...(ch.requests || []), q]; });
+      s0Draft = { kind: s0Draft.kind, text: "", item: null };
+      s0Msg = "Sent. Your DM sees it in their campaign settings.";
+      open.add("s0");
+      render(true);
+    }
+  }
 
   /* the Equipment section's buttons */
   function equipAct(act, b) {

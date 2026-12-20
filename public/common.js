@@ -396,8 +396,8 @@ export class MapView {
         el = document.createElement("div");
         el.className = "tok";
         el.dataset.id = e.id;
-        el.innerHTML = '<svg class="tok-shape" xmlns="http://www.w3.org/2000/svg"></svg><img class="tok-img" alt="" draggable="false"><span class="tok-face"></span><span class="tok-name"></span>'
-          + (this.interactive ? '<span class="tok-handle h-e" data-handle="e" title="Drag to change the width"></span><span class="tok-handle h-s" data-handle="s" title="Drag to change the height"></span><span class="tok-handle h-se" data-handle="se" title="Drag to make it bigger or smaller"></span><span class="tok-dim"></span>' : "");
+        el.innerHTML = '<svg class="tok-shape" xmlns="http://www.w3.org/2000/svg"></svg><img class="tok-img" alt="" draggable="false"><span class="tok-face"></span><span class="tok-name"></span><span class="tok-facing" aria-hidden="true"></span>'
+          + (this.interactive ? '<span class="tok-handle h-e" data-handle="e" title="Drag to change the width"></span><span class="tok-handle h-s" data-handle="s" title="Drag to change the height"></span><span class="tok-handle h-se" data-handle="se" title="Drag to make it bigger or smaller"></span><span class="tok-handle h-rot" data-handle="rot" title="Drag to turn it (it snaps to 15°; hold Shift for any angle)"></span><span class="tok-dim"></span>' : "");
         el._shape = el.children[0];
         el._img = el.children[1];
         el._face = el.children[2];
@@ -767,7 +767,11 @@ export class MapView {
       // how far below the middle the turned object reaches, so the name sits under it
       el.style.setProperty("--ly", Math.abs((ws / 2) * Math.sin(r)) + Math.abs((hs / 2) * Math.cos(r)) + base * 0.14 + "px");
     } else {
+      // creatures turn their picture (never the name), with a marker on the edge showing which way they face
+      const face = e.rot == null || e.rot === "" ? null : (((Math.round(Number(e.rot)) || 0) % 360) + 360) % 360;
       el.style.transform = "";
+      el.style.setProperty("--face", (face || 0) + "deg");
+      el.classList.toggle("faced", face !== null);
     }
     // footprint shapes (roof, tent, hull) are drawn to the exact size, so they never look stretched
     const key = obj && STRUCT_SHAPES.has(e.shape) ? `${e.shape}|${Math.round(ws)}|${Math.round(hs)}` : "";
@@ -1113,6 +1117,16 @@ export class MapView {
     const el = hd.closest(".tok");
     const ent = this.ents.find((x) => x.id === el?.dataset.id);
     if (!ent || !el.classList.contains("sel")) return;   // only the selected token shows its handles
+    if (hd.dataset.handle === "rot") {   // turning it: the angle from its middle to the pointer
+      const b = el.getBoundingClientRect();
+      this.rs = { pid: e.pointerId, id: ent.id, el, handle: "rot", obj: ent.type === "object", cx: b.left + b.width / 2, cy: b.top + b.height / 2,
+        deg: (((Math.round(Number(ent.rot)) || 0) % 360) + 360) % 360, moved: false };
+      this.root.setPointerCapture(e.pointerId);
+      el.classList.add("resizing");
+      const tag = el.querySelector(".tok-dim");
+      if (tag) tag.textContent = `${this.rs.deg}°`;
+      return;
+    }
     const obj = ent.type === "object";
     const w0 = obj ? clamp(Number(ent.w) || 1, OBJECT_MIN, OBJECT_MAX) : clamp(Number(ent.size) || 1, PERSON_MIN, PERSON_MAX);
     const h0 = obj ? clamp(Number(ent.h) || 1, OBJECT_MIN, OBJECT_MAX) : w0;
@@ -1128,6 +1142,17 @@ export class MapView {
   doResize(e) {
     const rs = this.rs, ent = this.ents.find((x) => x.id === rs.id);
     if (!ent) return;
+    if (rs.handle === "rot") {
+      let deg = (Math.atan2(e.clientY - rs.cy, e.clientX - rs.cx) * 180) / Math.PI + 90;
+      deg = e.shiftKey ? Math.round(deg) : Math.round(deg / 15) * 15;
+      deg = ((deg % 360) + 360) % 360;
+      rs.deg = deg; rs.moved = true;
+      if (rs.obj) { rs.el.style.transform = deg ? `rotate(${deg}deg)` : ""; rs.el.style.setProperty("--rot", deg + "deg"); }
+      else { rs.el.style.setProperty("--face", deg + "deg"); rs.el.classList.add("faced"); }
+      const tag = rs.el.querySelector(".tok-dim");
+      if (tag) tag.textContent = `${deg}°`;
+      return;
+    }
     const k = this.view.k, dx = (e.clientX - rs.sx) / k, dy = (e.clientY - rs.sy) / k;
     const cs = Math.cos(rs.rot), sn = Math.sin(rs.rot);
     const lx = (dx * cs + dy * sn) / rs.base, ly = (-dx * sn + dy * cs) / rs.base;   // movement along the token's own width and height, in squares
@@ -1250,7 +1275,8 @@ export class MapView {
       const rs = this.rs;
       this.rs = null;
       rs.el.classList.remove("resizing");
-      if (rs.moved) this.cb.onResize?.(rs.id, { w: rs.w, h: rs.h, x: rs.x, y: rs.y, obj: rs.obj });
+      if (rs.moved && rs.handle === "rot") this.cb.onRotate?.(rs.id, rs.deg);
+      else if (rs.moved) this.cb.onResize?.(rs.id, { w: rs.w, h: rs.h, x: rs.x, y: rs.y, obj: rs.obj });
       this.render();
       return;
     }

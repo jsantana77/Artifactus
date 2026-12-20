@@ -5,6 +5,7 @@
    fingerprint (sig) of the item's stats, so changing it afterwards sends it back to the DM. An item with no stamp is active: it
    was made while approvals were off. Nothing here touches a page, and it needs nothing else, so every rules file can use it. */
 import { classNamed, subclassNamed } from "./subclasses.js";
+import { cleanItem } from "./npcgear.js";
 
 export const HB_STATUSES = ["pending", "approved", "vetoed", "changes"];
 export function cleanHb(h) {
@@ -37,12 +38,18 @@ export function homebrewItems(c) {
   return out;
 }
 
-/* Requests a player makes (taking a class without the ability scores). */
-export const cleanRequests = (list) => (Array.isArray(list) ? list : []).slice(0, 20).map((q) => ({
-  id: String(q?.id || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 16) || Math.random().toString(36).slice(2, 10),
-  kind: q?.kind === "multiclass" ? "multiclass" : "multiclass", cls: String(q?.cls || "").slice(0, 40),
-  status: HB_STATUSES.includes(q?.status) ? q.status : "pending", note: String(q?.note || "").slice(0, 300), t: Math.round(Number(q?.t) || 0),
-})).filter((q) => q.cls);
+/* Requests a player makes: taking a class without the ability scores, and in Session 0, asking for an item (typed in, or picked from
+   the item library), a homebrew option (a race, subclass, feat or spell not in the rules) or a tie to the campaign's world. */
+export const REQ_KINDS = { item: "An item", homebrew: "A homebrew option", story: "A backstory tie" };
+export const cleanRequests = (list) => (Array.isArray(list) ? list : []).slice(0, 30).map((q) => {
+  const kind = q?.kind in REQ_KINDS ? q.kind : "multiclass";
+  const out = { id: String(q?.id || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 16) || Math.random().toString(36).slice(2, 10), kind,
+    status: HB_STATUSES.includes(q?.status) ? q.status : "pending", note: String(q?.note || "").slice(0, 300), t: Math.round(Number(q?.t) || 0) };
+  if (kind === "multiclass") out.cls = String(q?.cls || "").slice(0, 40);
+  else { out.text = String(q?.text || "").slice(0, 600); const it = q?.item && cleanItem(q.item); if (it) out.item = it; }
+  return out;
+}).filter((q) => (q.kind === "multiclass" ? q.cls : q.text || q.item));
+const reqSig = (q) => JSON.stringify([q.kind, q.cls || "", q.text || "", q.item?.name || ""]);
 
 /* A player saved their sheet: they can't make the DM's decisions. With approvals on, anything homebrew they made or changed waits for
    the DM; unchanged items keep the DM's decision; requests keep the DM's answer. With approvals off, homebrew needs no stamp. */
@@ -59,7 +66,7 @@ export function protectHomebrew(prev, next, rules) {
   const old = new Map(((prev || {}).requests || []).map((q) => [q.id, q]));
   for (const q of (next || {}).requests || []) {
     const o = old.get(q.id);
-    if (o && o.cls === q.cls) { q.status = o.status; q.note = o.note; } else { q.status = "pending"; q.note = ""; }
+    if (o && reqSig(o) === reqSig(q)) { q.status = o.status; q.note = o.note; } else { q.status = "pending"; q.note = ""; }
   }
 }
 

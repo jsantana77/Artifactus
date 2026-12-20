@@ -784,6 +784,9 @@ export default async (req) => {
       // The campaigns a character is playing in right now (that still exist).
       const activeIn = async (charId) => (await Promise.all(a.playing.filter((p) => p.charId === charId && p.status === "active")
         .map(async (p) => ((await store.get(`meta/${p.code}`, { type: "json" })) ? p.code : "")))).filter(Boolean);
+      const stageOf = async (code) => ((await store.get(`state/${code}`, { type: "json" }))?.stage === "s0" ? "s0" : "live");
+      // Campaigns past Session 0 that a character is in (there, the DM's inventory holds what it carries).
+      const liveIn = async (charId) => (await Promise.all((await activeIn(charId)).map(async (code) => ((await stageOf(code)) === "live" ? code : "")))).filter(Boolean);
       const summaryOf = (doc) => { const i = readSheet(doc).char.info; return i.class ? `${i.class} ${i.level}` : `Level ${i.level}`; };
 
       // Every creature from every campaign on this account, for the DM's monster library.
@@ -835,7 +838,8 @@ export default async (req) => {
           const tmeta = await store.get(`meta/${p.code}`, { type: "json" });
           const camp = tmeta ? await store.get(`camp/${p.code}`, { type: "json" }) : null;
           return { code: p.code, charId: p.charId, charName: a.characters.find((c) => c.id === p.charId)?.name || "A character",
-            campaign: camp?.campaign?.name?.trim() || `Campaign ${p.code}`, status: tmeta ? p.status : "gone", t: p.t };
+            campaign: camp?.campaign?.name?.trim() || `Campaign ${p.code}`, status: tmeta ? p.status : "gone", t: p.t,
+            stage: tmeta && p.status === "active" ? await stageOf(p.code) : "" };
         }));
         return reply({ name: a.name, campaigns: campaigns(), characters, playing });
       }
@@ -881,7 +885,7 @@ export default async (req) => {
         if (Number(body.rev || 0) !== (cur.rev || 0)) return reply({ error: "Changed elsewhere.", current: cur }, 409);
         const out = { ...cleanSheet(body.sheet || {}), rev: (cur.rev || 0) + 1 };
         protectHomebrew(cur.char, out.char, { homebrew: true });   // (in their library: a DM's decisions stand, and changes wait for one)
-        if (JSON.stringify(out.char.items) !== JSON.stringify(cur.char.items) && (await activeIn(id)).length) out.char.items = cur.char.items;   // (in a campaign, the DM keeps their inventory)
+        if (JSON.stringify(out.char.items) !== JSON.stringify(cur.char.items) && (await liveIn(id)).length) out.char.items = cur.char.items;   // (in a campaign past Session 0, the DM keeps their inventory)
         await store.setJSON(charKey(id), { ...out, name: raw?.name || a.characters.find((x) => x.id === id).name });
         return reply({ sheet: out });
       }
@@ -905,6 +909,29 @@ export default async (req) => {
         await store.setJSON(acctKey(a.id), a);
         return reply({ ok: true });
       }
+      // Session 0: play a different one of your characters in a campaign, in the same seat, without a new join request.
+      if (sub === "swap" && req.method === "POST") {
+        const code = String(body.code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+        const from = a.playing.find((p) => p.code === code && p.charId === cleanId(body.from) && p.status === "active" && p.pid);
+        if (!from) return fail(404, "You're not playing that character in that campaign.");
+        const to = a.characters.find((c) => c.id === cleanId(body.to));
+        if (!to) return fail(404, "Pick one of your characters.");
+        if (to.id === from.charId) return fail(400, "That's the character you're already playing.");
+        if (a.playing.some((p) => p.code === code && p.charId === to.id && p.status !== "denied")) return fail(409, "That character is already in this campaign.");
+        if ((await stageOf(code)) !== "s0") return fail(409, "Session 1 has started: ask your DM to swap characters.");
+        const pid = cleanId(from.pid);
+        const [oldDoc, newDoc] = await Promise.all([store.get(charKey(from.charId), { type: "json" }), store.get(charKey(to.id), { type: "json" })]);
+        // (the new sheet's rev goes past the old one's, so every open screen notices the swap)
+        const nd = newDoc || { ...cleanSheet({}), name: to.name };
+        await store.setJSON(charKey(to.id), { ...nd, rev: Math.max(Number(nd.rev) || 0, Number(oldDoc?.rev) || 0) + 1 });
+        await store.setJSON(`own/${code}/${pid}`, { acct: a.id, charId: to.id });
+        // the token takes the new character's name (an open DM screen merges this in, like a change from another screen)
+        const tst = await store.get(`state/${code}`, { type: "json" }), tok = tst?.ents?.find((e) => e.id === pid && e.type === "pc");
+        if (tok) { tok.name = str(to.name, 40) || tok.name; tst.ver = (Number(tst.ver) || 0) + 1; tst.rev = (Number(tst.rev) || 0) + 1; await store.setJSON(`state/${code}`, tst, { metadata: { ver: tst.ver } }); }
+        from.charId = to.id; from.t = Date.now();
+        await store.setJSON(acctKey(a.id), a);
+        return reply({ ok: true, name: to.name });
+      }
       if (sub === "playing" && req.method === "DELETE") {
         const code = String(rawId || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
         const charQ = cleanId(new URL(req.url).searchParams.get("char") || "");   // leave with one character (or, without it, with all of them)
@@ -927,7 +954,7 @@ export default async (req) => {
         if (!code) return fail(500, "Could not make a table code. Try again.");
         // The table keeps a random PIN of its own that nobody needs to know: the account is the way in.
         await store.setJSON(`meta/${code}`, { pinHash: await hash(randomHex(16)), created: Date.now(), owners: [a.id] });
-        await store.setJSON(`state/${code}`, blankState());
+        await store.setJSON(`state/${code}`, { ...blankState(), stage: "s0" });   // (a new campaign starts in Session 0)
         await store.setJSON(`camp/${code}`, { ...cleanCamp({ campaign: { name } }), rev: 1 });
         a.campaigns.push({ code, name, added: Date.now() });
         await store.setJSON(acctKey(a.id), a);
@@ -1014,6 +1041,21 @@ export default async (req) => {
       return own && !own.orphan ? `char/${own.acct}/${own.charId}` : `sheet/${room}/${pid}`;
     };
     const needLogin = () => fail(401, "Log in as this character first.");
+
+    // The party, for the players' Party tab: each player character on the map with what a party would know about each other
+    // (race, class and level, armor class, speed, ability scores, proficiencies, gear and feats). Backstory, personality,
+    // coins, requests, notes and spells stay private.
+    if (route === "party" && req.method === "GET") {
+      const state = await store.get(`state/${room}`, { type: "json" });
+      if (!state) return fail(404, "No table with that code.");
+      const pcs = (state.ents || []).filter((e) => e.type === "pc" && !e.hidden).slice(0, 12);
+      const out = await Promise.all(pcs.map(async (e) => {
+        const ch = readSheet(await store.get(await sheetKeyFor(e.id), { type: "json" })).char || {};
+        const { items, coins, requests, text, attacks, cls, cast, ...rest } = ch;
+        return { id: e.id, char: { ...rest, combat: { ac: ch.combat?.ac, acMode: ch.combat?.acMode, speed: ch.combat?.speed, maxHp: ch.combat?.maxHp, hitDice: ch.combat?.hitDice } } };
+      }));
+      return reply({ pcs: out });
+    }
 
     if (route === "login" && req.method === "POST") {
       const { pin } = await req.json().catch(() => ({}));
@@ -1371,7 +1413,7 @@ export default async (req) => {
       const out = { ...cleanSheet(body.sheet || {}), rev: (cur.rev || 0) + 1 };
       if (!(await isDm(req.headers.get("x-pin")))) {
         protectHomebrew(cur.char, out.char, state.rules);   // only the DM decides on homebrew
-        out.char.items = cur.char.items;                    // and in a campaign, what a character carries is the DM's inventory: a player can't add to it here
+        if (state.stage !== "s0") out.char.items = cur.char.items;   // and past Session 0, what a character carries is the DM's inventory: a player can't add to it here
       }
       await store.setJSON(key, raw?.name ? { ...out, name: raw.name } : out);
       return reply({ sheet: out });
@@ -1662,8 +1704,8 @@ export default async (req) => {
       await store.delete(reqKey);
       // What they bring (their own equipment, from the item library): from now on it's in the DM's inventory, in their column
       const ckey = `char/${acc.id}/${char.id}`, craw = await store.get(ckey, { type: "json" });
-      const cap = (await store.get(`state/${room}`, { type: "json" }))?.rules?.itemCap || "";
-      const items = cleanItemList(craw?.char?.items).map((it) => (overCap(it, cap) ? { ...it, held: true } : it));   // (rarer than the campaign allows: waits for the DM)
+      const jst = await store.get(`state/${room}`, { type: "json" }), cap = jst?.rules?.itemCap || "";
+      const items = jst?.stage === "s0" ? [] : cleanItemList(craw?.char?.items).map((it) => (overCap(it, cap) ? { ...it, held: true } : it));   // (rarer than the campaign allows: waits for the DM; in Session 0 it all stays on their sheet until Session 1)
       if (items.length) await store.setJSON(ckey, { ...craw, char: { ...craw.char, items: [] }, rev: (craw.rev || 0) + 1 });
       return reply({ ok: true, name: char.name, player: acc.name, summary: jr.summary || "", items });
     }
