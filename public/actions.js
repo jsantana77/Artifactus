@@ -41,7 +41,18 @@ function describe(o, slot) {
 const kindClass = (outcome) => (outcome === "hit" || outcome === "crit" || outcome === "saved" || outcome === "heal" || outcome === "auto" ? "ok" : outcome === "miss" || outcome === "failed" ? "bad" : "");
 
 /* What happened, as lines to read. `dm` also shows armor classes. */
+/* A wild magic check, and the surge it led to (surge.js): the rolls, what happens, and each effect's own result. */
+export function surgeHTML(res, check, { dm = false } = {}) {
+  const c = check || res?.check;
+  const head = c ? `<p class="surgeroll">Wild magic check: <b class="num ${c.surged ? "bad" : ""}">${c.d20}</b> on the d20 <small>(${c.on} surges, ${c.rule} rules)</small>${c.surged ? " <b>A surge!</b>" : ": no surge."}</p>` : "";
+  if (!res) return head;
+  const fx = (res.effects || []).map((e) => `<div class="surgefx"><p class="surgefxn">${esc(e.name)}</p>${e.type === "none" ? (e.notes || []).map((n) => `<p class="hint">${esc(n)}</p>`).join("") : resultHTML(e, { dm })}</div>`).join("");
+  return `${head}<div class="surgebox"><p class="surgeroll">${esc(res.table || "Wild magic")}: <b class="num">${res.roll}</b> on a d${res.die}</p>
+    <p class="surgetext">${esc(res.text)}</p>${fx}${(res.notes || []).map((n) => `<p class="hint">${esc(n)}</p>`).join("")}</div>`;
+}
+
 export function resultHTML(res, { dm = false } = {}) {
+  if (res.type === "surge") return surgeHTML(res, null, { dm });
   const t = (id) => res.targets.find((x) => x.id === id);
   const lines = [];
   if (res.type === "save") {
@@ -138,11 +149,20 @@ export function openActionDialog(o) {
       const riders = [...dlg.querySelectorAll("[data-rid]:checked")].map((i) => i.dataset.rid), smite = Number(dlg.querySelector("[data-rsmite]")?.value) || 0;
       const out = await o.send({ kind: o.kind, ref: o.ref, targets, mode: attackish ? mode : "normal", slot: leveled ? slot : undefined, visible: o.dm ? !!o.share?.get() : undefined, ...(riders.length || smite ? { riders, smite } : {}) });
       const res = out.result;
-      dlg.innerHTML = `<div class="actform"><h2>${esc(res.name)}</h2>${resultHTML(res, { dm: o.dm })}
+      // wild magic: a surge that already happened (Tides of Chaos, a check the campaign always rolls), or the chance to roll for one
+      const surgeNow = out.surge ? `<div class="surgewrap">${surgeHTML(out.surge.result, out.surge.check, { dm: o.dm })}</div>` : "";
+      const offer = res.surgeOffer && o.surge ? `<div class="surgewrap" data-surgebox><p class="hint">Wild Magic Surge: you can roll a d20 now (once a turn). On a 20, you roll on the surge table.</p><button type="button" class="btn" data-surge>Roll for a surge</button></div>` : "";
+      dlg.innerHTML = `<div class="actform"><h2>${esc(res.name)}</h2>${resultHTML(res, { dm: o.dm })}${surgeNow}${offer}
         <div class="dlg-actions">${o.dm && o.apply && res.targets.some((x) => x.dealt || x.healed) ? '<button type="button" class="btn" data-apply>Apply to hit points</button>' : ""}<button type="button" class="btn primary" data-done>Done</button></div></div>`;
       dlg.querySelector("[data-done]").onclick = () => dlg.close();
       const ap = dlg.querySelector("[data-apply]");
       if (ap) ap.onclick = async () => { ap.disabled = true; try { await o.apply(out.id); ap.textContent = "Applied"; } catch { ap.disabled = false; } };
+      const sb = dlg.querySelector("[data-surge]");
+      if (sb) sb.onclick = async () => {
+        sb.disabled = true;
+        try { const r = await o.surge({ from: out.id }); dlg.querySelector("[data-surgebox]").innerHTML = surgeHTML(r.result, r.check, { dm: o.dm }); o.onResult?.(r.result || res, r); }
+        catch (err) { sb.disabled = false; dlg.querySelector("[data-surgebox] .hint").textContent = err.message || "That didn't work."; }
+      };
       o.onResult?.(res, out);
     } catch (err) {
       go.disabled = false;

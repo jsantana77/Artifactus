@@ -46,6 +46,7 @@
       <option value="map">Map screen</option>
       <option value="dice">Dice &amp; roll feed</option>
       <option value="tokens">Tokens</option>
+      <option value="party">Party sheets</option>
     </select>
     <nav class="tabs" role="tablist" aria-label="Views">
       <button role="tab" id="tabMap" aria-selected="true">Map</button>
@@ -74,6 +75,7 @@
         <button class="btn small" id="upload" type="button">Upload map</button>
         <button class="btn small" id="fit" type="button">Fit to screen</button>
         <button class="btn small" id="boxSel" type="button" aria-pressed="false" title="Drag on the map to select several tokens (on a computer, Shift+drag does this anytime; Shift+click adds one)">Select area</button>
+        <button class="btn small" id="measureBtn" type="button" aria-pressed="false" title="Measure distances on the map: drag from one spot to another, tap to add stops (M)">Measure</button>
         <label class="check"><input type="checkbox" id="gridOn"> Grid</label>
         <label class="check"><input type="checkbox" id="snapOn"> Snap tokens</label>
         <span class="rng" id="sizeWrap"><label for="gridSize">Square size</label><input type="range" id="gridSize" min="3" max="300" step="0.05" value="60">
@@ -136,6 +138,7 @@
     </section>
     <section class="pane" id="paneParty" hidden>
       <div class="maptools">
+        <button class="btn small" id="popParty" type="button" title="Open the party's character sheets in their own window, for a second screen">2nd screen</button>
         <button class="btn small" id="libBtn" type="button">Spell library</button>
         <button class="btn small primary" id="levelParty" type="button" title="Raise the level of some or all of the party at once">Level up the party…</button>
         <span class="hint" id="libInfo"></span>
@@ -151,6 +154,11 @@
           <span class="hint">Give each player a PIN under "Player login" so they sign in to their own character.</span></header>
         <div class="party" id="party"></div>
       </section>
+    </section>
+    <section class="pane poppednote" id="partyHolder" hidden>
+      <h2>The party is on your other screen</h2>
+      <p>Every character sheet is open in its own window, with the whole screen to itself. Everything works there as usual.</p>
+      <div class="btnrow"><button class="btn primary" type="button" id="partyShow">Show that window</button><button class="btn" type="button" id="partyBack">Bring the party back here</button></div>
     </section>
     <section class="pane" id="paneLoc" hidden>
       <div id="locRoot" class="camproot"></div>
@@ -219,6 +227,12 @@
           <button class="btn small" id="addAllBtn" type="button">Add everyone</button>
         </div>
         <ol id="initList"></ol>
+        <details class="ilog" id="logBox" open>
+          <summary>Combat log <small id="logCount"></small></summary>
+          <div class="ilogbar"><select id="logPick" aria-label="Which fight"><option value="">This fight</option></select></div>
+          <div class="logbody" id="logBody"></div>
+          <div id="logTotals"></div>
+        </details>
       </section>
 
       <section class="card" id="tacCard" hidden>

@@ -3,6 +3,7 @@ import { classEffects } from "./classfeatures.js";
 import { featTotals, effSaves, featById } from "./feats.js";
 import { initiativeOf, passiveOf } from "./subeffects.js";
 import { gearAttack, gearEffects, acOf } from "./gear.js";
+import { lycOf, formOf, lycAttacks, lycSpeed, lycDefense } from "./lycan.js";
 import { subclassEffects } from "./subeffects.js";
 import { subclassFeatures } from "./subfeatures.js";
 /* The subclass features a character has reached, for the DM's card. */
@@ -27,6 +28,7 @@ export function pcStats(sheet) {
   if (!sheet) return null;
   const c = charOf(JSON.parse(JSON.stringify(sheet)));   // a copy: charOf fills in anything missing
   const gearAtks = (c.gear || []).filter((g) => g.kind === "weapon").map((g) => gearAttack(c, g)), fx = gearEffects(c), acr = acOf(c);   // (before the copy's scores change below)
+  const lyAtks = lycAttacks(c, effAbilities(c), c.info.level), lySpeed = lycSpeed(c);
   const initTot = initiativeOf(c), passTot = passiveOf(c), ftS = featTotals(c), cxS = classEffects(c);
   c.saves = effSaves(c);
   c.abilities = effAbilities(c);   // (the copy gets the real scores: typed ones plus the race's, and the race's skills)
@@ -39,7 +41,8 @@ export function pcStats(sheet) {
   const cls = whoText(c);   // "Wizard (Evoker)", or "Fighter (Champion) 3 / Rogue 2"
   const who = [c.info.level ? `Level ${c.info.level}` : "", c.info.race, cls].filter((x) => String(x).trim()).join(" ");
   return {
-    c, P, who, slots, gearAtks, fx, ...subLine(c), ac: acr.auto ? acr.ac : fx.ac ? (Number(c.combat.ac) || 0) + fx.ac : c.combat.ac, speed: ftS.speed + cxS.speed ? `${c.combat.speed} +${ftS.speed + cxS.speed} ft` : c.combat.speed, raging: cxS.raging ? cxS.rageDmg : 0,
+    c, P, who, slots, gearAtks, lyAtks, fx, ...subLine(c), ac: acr.auto || fx.ac || acr.lyc?.ac ? acr.ac : c.combat.ac, acr,
+    speed: lySpeed || (ftS.speed + cxS.speed ? `${c.combat.speed} +${ftS.speed + cxS.speed} ft` : c.combat.speed), raging: cxS.raging ? cxS.rageDmg : 0,
     init: initTot,
     passive: passTot,
     dc: c.cast ? 8 + P + mod(c.abilities[c.cast]) + fx.spellDc : null,
@@ -62,7 +65,9 @@ export function pcCardHTML(e, sheet, opts = {}) {
   const { c, P } = st;
   const key = opts.key || e?.id || "pc", omap = opts.open || null, def = new Set(opts.openByDefault || []);
   const line = (label, v) => (String(v ?? "").trim() ? `<p class="sc-line"><b>${label}</b> ${esc(String(v))}</p>` : "");
-  const attacks = (st.gearAtks || []).map((a) => `<li><b>${esc(a.name)}</b> ${esc(`${a.bonusText} to hit · ${a.shown}`)}</li>`).join("") + c.attacks.filter((a) => String(a.name).trim()).map((a) => `<li><b>${esc(a.name)}</b> ${esc([a.bonus, a.damage].filter((x) => String(x).trim()).join(" · "))}</li>`).join("");
+  const attacks = (st.gearAtks || []).map((a) => `<li><b>${esc(a.name)}</b> ${esc(`${a.bonusText} to hit · ${a.shown}`)}</li>`).join("") + c.attacks.filter((a) => String(a.name).trim()).map((a) => `<li><b>${esc(a.name)}</b> ${esc([a.bonus, a.damage].filter((x) => String(x).trim()).join(" · "))}</li>`).join("")
+    + (st.lyAtks || []).map((a) => `<li class="${a.usable ? "" : "lycoff"}"><b>${esc(a.name)}</b> ${esc(`${a.bonusText} to hit · ${a.shown}`)}${a.forms ? ` <small>(${esc(a.forms)} form)</small>` : ""}${a.curse ? ` <small>· DC ${a.save.dc} Con or cursed</small>` : ""}</li>`).join("");
+  const L = lycOf(c), lf = formOf(c);
 
   // spells, grouped by level, with how many slots are left at each level
   let spellsBlock = "";
@@ -86,8 +91,8 @@ export function pcCardHTML(e, sheet, opts = {}) {
   return `<article class="statcard pc">
     <p class="sc-sub">${esc(st.who || "Player character")}${String(c.info.player).trim() ? ` · played by ${esc(c.info.player)}` : ""}</p>
     <hr>
-    ${opts.hpLine && e && (e.hp != null || e.maxHp != null) ? line("Hit Points", `${e.hp ?? "?"} / ${e.maxHp ?? "?"}`) : ""}${line("Armor Class", st.fx?.ac ? `${st.ac} (with ${st.fx.acFrom})` : c.combat.ac)}${line("Speed", st.speed)}${line("Initiative", sg(st.init))}${line("Proficiency", sg(P))}${line("Passive Perception", st.passive)}
-    ${Number(c.combat.tempHp) > 0 ? line("Temporary HP", c.combat.tempHp) : ""}${st.raging ? line("Raging", `+${st.raging} damage; half damage from bludgeoning, piercing and slashing`) : ""}${raceBrief(c) ? line("Race", raceBrief(c)) : ""}${st.subGot ? line(st.subName, st.subGot) : ""}${(c.feats || []).length ? line("Feats", c.feats.map((i) => featById(i.fid)?.name).filter(Boolean).join(", ")) : ""}
+    ${opts.hpLine && e && (e.hp != null || e.maxHp != null) ? line("Hit Points", `${e.hp ?? "?"} / ${e.maxHp ?? "?"}`) : ""}${line("Armor Class", st.fx?.ac || st.acr?.lyc?.ac ? `${st.ac} (with ${[st.fx?.ac ? st.fx.acFrom : "", st.acr?.lyc?.ac ? st.acr.lyc.from : ""].filter(Boolean).join(" and ")})` : st.acr?.auto ? st.ac : c.combat.ac)}${line("Speed", st.speed)}${line("Initiative", sg(st.init))}${line("Proficiency", sg(P))}${line("Passive Perception", st.passive)}
+    ${Number(c.combat.tempHp) > 0 ? line("Temporary HP", c.combat.tempHp) : ""}${st.raging ? line("Raging", `+${st.raging} damage; half damage from bludgeoning, piercing and slashing`) : ""}${L ? line("Lycanthropy", `${L.name}: ${lf.name}${lf.id === "h" ? "" : " form"}${lycDefense(c).text ? `. ${lycDefense(c).text}` : ""}`) : ""}${raceBrief(c) ? line("Race", raceBrief(c)) : ""}${st.subGot ? line(st.subName, st.subGot) : ""}${(c.feats || []).length ? line("Feats", c.feats.map((i) => featById(i.fid)?.name).filter(Boolean).join(", ")) : ""}
     <hr>
     <div class="sc-abil">${ABIL.map(([k]) => `<div><b>${k.toUpperCase()}</b><span>${c.abilities[k]} (${sg(mod(c.abilities[k]))})</span></div>`).join("")}</div>
     <hr>

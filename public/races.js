@@ -1,6 +1,7 @@
 import { hbActive } from "./homebrew.js";
 import { classEffects } from "./classfeatures.js";
 import { featTotals } from "./feats.js";
+import { lycFloors } from "./lycan.js";
 /* Races (2014 rules and later books) and species (2024 rules): what each one gives a character, and the functions that work out
    the effect. Nothing here touches a page, so the server uses it too.
 
@@ -195,12 +196,13 @@ export function raceView(c) {
 
 /* The scores a character really has: the base scores they typed plus their race. */
 export function effAbilities(c) {
-  const base = c?.abilities || {}, v = raceView(c), ft = featTotals(c), cx = classEffects(c), out = {};
+  const base = c?.abilities || {}, v = raceView(c), ft = featTotals(c), cx = classEffects(c), ly = lycFloors(c), out = {};
   for (const k of ABK) {
     let n = Math.max(1, Math.min(30, (Number(base[k]) || 10) + (v?.asi[k] || 0)));
     if (ft.asi[k]) n = Math.max(n, Math.min(20, n + ft.asi[k]));   // feats and ability score improvements stop at 20
     if (ft.asiEpic[k]) n = Math.min(30, n + ft.asiEpic[k]);           // epic boons go up to 30
     if (cx.primal && (k === "str" || k === "con")) n = Math.max(n, Math.min(24, n + 4));   // Primal Champion
+    if (ly[k]) n = Math.max(n, ly[k]);   // lycanthropy: the curse's score, if theirs is lower
     out[k] = n;
   }
   return out;

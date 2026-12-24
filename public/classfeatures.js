@@ -216,6 +216,7 @@ export function classResources(c, ab = c?.abilities || {}) {
     if (cls === "Fighter" && sub === "Battle Master") add("sup", `Superiority dice (${lv >= 18 ? "d12" : lv >= 10 ? "d10" : "d8"})`, step(lv, [[3, 4], [7, 5], [15, 6]]), "short");
     if (cls === "Monk") add("ki", "Ki points", lv >= 2 ? lv : 0, "short", { pool: true });
     if (cls === "Sorcerer") add("sorc", "Sorcery points", lv >= 2 ? lv : 0, "long", { pool: true });
+    if (cls === "Sorcerer" && /wild magic/i.test(sub || "")) add("tides", "Tides of Chaos", 1, "long");   // (a surge gives it back: surge.js)
     if (cls === "Wizard") add("recover", "Arcane Recovery", 1, "long");
     if (cls === "Artificer") add("genius", "Flash of Genius", lv >= 7 ? int : 0, "long");
     if (cls === "Rogue") add("luck", "Stroke of Luck", lv >= 20 ? 1 : 0, "short");
@@ -264,7 +265,7 @@ export function classEffectText(fx, ab = {}) {
 }
 
 /* ---------- what the server keeps ---------- */
-const KEYS = ["rage", "bardic", "channel", "sense", "hands", "cleanse", "wild", "wind", "surge", "indom", "sup", "ki", "sorc", "recover", "genius", "luck"];
+const KEYS = ["rage", "bardic", "channel", "sense", "hands", "cleanse", "wild", "wind", "surge", "indom", "sup", "ki", "sorc", "recover", "genius", "luck", "tides"];
 export function cleanCls(x) {
   const used = {};
   for (const k of KEYS) { const n = Math.round(Number(x?.used?.[k])); if (Number.isFinite(n) && n > 0) used[k] = Math.min(999, n); }

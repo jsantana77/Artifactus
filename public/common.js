@@ -255,6 +255,15 @@ export class MapView {
     this.fogReady = false;
     this.empty = root.querySelector(".mv-empty");
     this.empty.textContent = opts.emptyText || "No map loaded";
+    // the ruler's readout (see "measuring" below): it sits over the map, not on it, so it doesn't zoom
+    this.rinfo = document.createElement("div");
+    this.rinfo.className = "mv-rinfo";
+    this.rinfo.hidden = true;
+    this.rinfo.setAttribute("role", "status");
+    this.rinfo.innerHTML = '<span data-rtext></span><button type="button" class="btn small" data-rclear hidden>Clear</button>';
+    root.appendChild(this.rinfo);
+    this.rinfo.querySelector("[data-rclear]").addEventListener("click", () => this.clearRuler());
+    this.measuring = false; this.ruler = null; this.mdrag = null;
 
     // The map can also be a looping video. It sits where the picture does, so the grid, fog and tokens work the same.
     this.vid = document.createElement("video");
@@ -827,7 +836,7 @@ export class MapView {
     const { w, h } = this.dim;
     const svg = this.overEl;
     if (!w) { svg.innerHTML = ""; this.overKey = ""; return; }
-    const key = JSON.stringify([this.overlay, this.grid.size, this.grid.mode, this.grid.quad, this.grid.cols, this.grid.rows, this.grid.ox, this.grid.oy, this.route && [this.route.cells, this.route.color]]);
+    const key = JSON.stringify([this.overlay, this.grid.size, this.grid.mode, this.grid.quad, this.grid.cols, this.grid.rows, this.grid.ox, this.grid.oy, this.grid.on, this.route && [this.route.cells, this.route.color], this.ruler?.pts, this.ruler && Math.round(this.view.k * 20)]);
     if (!force && key === this.overKey) return;
     this.overKey = key;
     svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
@@ -855,6 +864,7 @@ export class MapView {
     }
     if (this.route) out += this.routeSVG(this.route.cells, this.route.color, w, h, { draft: true });
     if (this.area) out += this.areaSVG(this.area, w, h);   // an area of effect being placed
+    if (this.ruler) out += this.rulerSVG(w, h);
     svg.innerHTML = out;
   }
 
@@ -1021,6 +1031,7 @@ export class MapView {
     this.world.style.transform = `translate(${this.view.x}px,${this.view.y}px) scale(${this.view.k})`;
     this.root.style.setProperty("--inv", String(1 / this.view.k));   // so the resize handles keep one size on screen at any zoom
     if (this.shapeMode && this.view.k !== this._shapeK) this.renderShapes();
+    if (this.ruler) this.renderOverlays();   // (the ruler's labels keep a readable size on screen at any zoom)
   }
 
   fit() {
@@ -1071,6 +1082,8 @@ export class MapView {
 
   down(e) {
     if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (e.target.closest?.(".mv-rinfo")) return;
+    if (this.measuring && this.measureDown(e)) return;
     const tokEl = e.target.closest?.(".tok");
     if ((this.shapeMode || this.perspMode) && this.interactive) {
       const v = e.target.closest?.(".vtx");
@@ -1132,6 +1145,121 @@ export class MapView {
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY });
     this.root.setPointerCapture(e.pointerId);
     if (this.pointers.size === 2) this.startPinch();
+  }
+
+  /* ----- measuring (the ruler) -----
+     For the DM and the players alike, and only on their own screen. With measuring on: drag on the map to measure from one
+     spot to another; tap to add a stop (the distance adds up along the stops); drag from the end of the ruler to carry on from
+     it. On a grid it counts squares from middle to middle, the way movement and ranges are counted (every square, diagonals
+     included, is 5 feet), and also gives the straight-line distance; with no grid it measures the straight line using the
+     grid's square size. Points are kept in grid squares, so zooming and resizing don't move them. */
+  setMeasure(on) {
+    this.measuring = !!on;
+    this.root.classList.toggle("measuring", this.measuring);
+    if (!this.measuring) { this.mdrag = null; this.ruler = null; this.renderOverlays(true); }
+    this.rulerChanged();
+  }
+  clearRuler() { this.ruler = null; this.mdrag = null; this.renderOverlays(true); this.rulerChanged(); }
+  /* A spot on the map in grid squares (fractions included), whether or not the grid is showing. */
+  rulerUV(nx, ny) {
+    if (!this.dim.w) return null;
+    const P = this.persp();
+    if (P) return this.gridUV(P, nx, ny);
+    const g = Math.max(MIN_SQUARE, this.grid.size || 60), ox = this.grid.ox || 0, oy = this.grid.oy || 0;
+    return [(nx * this.dim.w - ox) / g, (ny * this.dim.h - oy) / g];
+  }
+  rulerSnap(uv) { return this.grid.on ? [Math.floor(uv[0]) + 0.5, Math.floor(uv[1]) + 0.5] : [uv[0], uv[1]]; }
+  rulerAt(e) { const n = this.toNorm(e.clientX, e.clientY, false, true), uv = this.rulerUV(n.x, n.y); return uv ? this.rulerSnap(uv) : null; }
+  measureDown(e) {
+    if (this.mdrag && this.pointers.size === 0) {   // a second finger: it's a pinch after all, so put the ruler back and zoom
+      const m = this.mdrag;
+      this.mdrag = null;
+      this.ruler = m.prev;
+      this.renderOverlays(true);
+      this.rulerChanged();
+      this.pointers.set(m.pid, { x: m.lx ?? m.sx, y: m.ly ?? m.sy, sx: m.sx, sy: m.sy });
+      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY });
+      this.root.setPointerCapture(e.pointerId);
+      this.startPinch();
+      return true;
+    }
+    if (this.pointers.size || this.mdrag) return false;
+    const p = this.rulerAt(e);
+    if (!p) return false;
+    const R = this.ruler, end = R?.pts[R.pts.length - 1];
+    this.mdrag = { pid: e.pointerId, sx: e.clientX, sy: e.clientY, p, onEnd: !!(end && Math.hypot(end[0] - p[0], end[1] - p[1]) < 0.75), moved: false, prev: R ? { pts: R.pts.map((q) => [...q]) } : null };
+    this.root.setPointerCapture(e.pointerId);
+    return true;
+  }
+  measureMove(e) {
+    const md = this.mdrag;
+    md.lx = e.clientX; md.ly = e.clientY;
+    if (!md.moved && Math.hypot(e.clientX - md.sx, e.clientY - md.sy) < 6) return;
+    const p = this.rulerAt(e);
+    if (!p) return;
+    if (!md.moved) {
+      md.moved = true;
+      if (md.onEnd && this.ruler) this.ruler.pts.push(p);   // carrying on from the end
+      else this.ruler = { pts: [md.p, p] };                  // a fresh measurement
+    } else {
+      const pts = this.ruler.pts, last = pts[pts.length - 1];
+      if (last[0] === p[0] && last[1] === p[1]) return;
+      pts[pts.length - 1] = p;
+    }
+    this.renderOverlays();
+    this.rulerChanged();
+  }
+  measureUp() {
+    const md = this.mdrag;
+    this.mdrag = null;
+    if (!md.moved) {   // a tap: a stop on the way (or the start of a new ruler)
+      const pts = this.ruler?.pts;
+      if (!pts) this.ruler = { pts: [md.p] };
+      else if (!md.onEnd && pts.length < 20) pts.push(md.p);
+      this.renderOverlays(true);
+    }
+    this.rulerChanged();
+  }
+  /* { feet, squares, straight, stops: [feet at each point], grid } or null */
+  rulerInfo() {
+    const pts = this.ruler?.pts;
+    if (!pts) return null;
+    let squares = 0, straight = 0;
+    const stops = [0];
+    for (let i = 1; i < pts.length; i++) {
+      const du = Math.abs(pts[i][0] - pts[i - 1][0]), dv = Math.abs(pts[i][1] - pts[i - 1][1]);
+      squares += Math.round(Math.max(du, dv));
+      straight += Math.hypot(du, dv);
+      stops.push(this.grid.on ? squares * FT_PER_SQUARE : Math.round(straight * FT_PER_SQUARE));
+    }
+    return { feet: stops[stops.length - 1], squares, straight: Math.round(straight * FT_PER_SQUARE), stops, grid: !!this.grid.on, points: pts.length };
+  }
+  rulerChanged() {
+    const info = this.rulerInfo(), t = this.rinfo.querySelector("[data-rtext]");
+    this.rinfo.hidden = !this.measuring;
+    this.rinfo.querySelector("[data-rclear]").hidden = !info;
+    if (!info || info.points < 2) t.innerHTML = info ? "Drag (or tap another spot) to measure from here." : "Drag on the map to measure. Tap to add stops.";
+    else if (info.grid) t.innerHTML = `<b>${info.feet} ft</b> <span>${info.squares} square${info.squares === 1 ? "" : "s"}${info.straight !== info.feet ? ` · ${info.straight} ft in a straight line` : ""}${info.points > 2 ? ` · ${info.points - 1} legs` : ""}</span>`;
+    else t.innerHTML = `<b>${info.feet} ft</b> <span>in a straight line${info.points > 2 ? ` · ${info.points - 1} legs` : ""}</span>`;
+    this.cb.onMeasure?.(info);
+  }
+  rulerSVG(w, h) {
+    const info = this.rulerInfo(), pts = this.ruler.pts.map(([u, v]) => this.cellPoint(u, v)).filter(Boolean);
+    if (!pts.length || !info) return "";
+    const g0 = this.cellSizeAt(pts[0].x, pts[0].y);
+    let out = `<g class="ruler"><circle class="rustart" cx="${pts[0].x * w}" cy="${pts[0].y * h}" r="${g0 * 0.22}" stroke-width="${g0 * 0.06}"/>`;
+    if (pts.length > 1) {
+      const d = pts.map((p, i) => `${i ? "L" : "M"}${(p.x * w).toFixed(1)} ${(p.y * h).toFixed(1)}`).join(" ");
+      out += `<path class="ruhalo" d="${d}" stroke-width="${g0 * 0.2}"/><path class="ruline" d="${d}" stroke-width="${g0 * 0.08}" stroke-dasharray="${g0 * 0.3} ${g0 * 0.14}"/>`;
+    }
+    pts.forEach((p, i) => {
+      if (!i) return;
+      const g = this.cellSizeAt(p.x, p.y), last = i === pts.length - 1;
+      out += `<circle class="rudot" cx="${p.x * w}" cy="${p.y * h}" r="${g * (last ? 0.18 : 0.11)}" stroke-width="${g * 0.04}"/>`;
+      const k = this.view.k || 1, fs = Math.max(g * (last ? 0.42 : 0.3), (last ? 15 : 12) / k);   // (never smaller than 15 / 12 pixels on screen)
+      out += `<text x="${p.x * w}" y="${p.y * h - Math.max(g * 0.32, 10 / k)}" font-size="${fs}" stroke-width="${fs * 0.2}">${info.stops[i]} ft</text>`;
+    });
+    return out + "</g>";
   }
 
   /* ----- selecting several tokens with a box ----- */
@@ -1224,6 +1352,8 @@ export class MapView {
   }
 
   move(e) {
+    const md = this.mdrag;
+    if (md && e.pointerId === md.pid) { this.measureMove(e); return; }
     const bx = this.box;
     if (bx && e.pointerId === bx.pid) { bx.x = e.clientX; bx.y = e.clientY; this.drawBox(); return; }
     const rs = this.rs;
@@ -1295,6 +1425,7 @@ export class MapView {
   }
 
   up(e) {
+    if (this.mdrag && e.pointerId === this.mdrag.pid) { this.measureUp(); return; }
     if (this.vdrag && e.pointerId === this.vdrag.pid) {
       const moved = this.vdrag.moved;
       this.vdrag = null;

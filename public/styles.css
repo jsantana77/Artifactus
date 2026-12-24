@@ -1481,3 +1481,110 @@ body[data-view="dice"] #popMapWrap .smlabel,body[data-view="tokens"] #popMapWrap
 .hide-foe-hp #tacCard,.hide-foe-hp .cs-tac,.hide-foe-hp .siderail [data-rail="tacCard"]{display:none!important}
 .popbar .check{margin:0 .4rem;font-size:.9rem}
 .hide-foe-hp .cs-hp.foehp,.hide-foe-hp .sc-line.foehp{display:none}
+
+/* The combat log (under the initiative list, for the DM; in the Initiative panel, for players) */
+.ilog{margin-top:.8rem;border-top:1px solid var(--line);padding-top:.5rem}
+.ilog>summary{cursor:pointer;font-family:var(--serif,Alegreya,Georgia,serif);font-weight:700;font-size:1.05rem}
+.ilog>summary small{color:var(--mute);font-weight:400;font-family:inherit;font-size:.85rem}
+.ilogbar{display:flex;align-items:center;gap:.5rem;margin:.4rem 0}
+.ilogbar h3{margin:0;flex:1;font-size:1.05rem}
+.ilogbar select{width:auto;min-height:34px;padding:.1rem .4rem;font-size:.9rem}
+.logbody{max-height:340px;overflow:auto;padding-right:.2rem}
+.app.cmd .logbody,.combatwin .logbody,#viewHost .logbody{max-height:480px}
+.lround{margin:.7rem 0 .2rem;font-size:.85rem;letter-spacing:.08em;text-transform:uppercase;color:var(--brass)}
+.lround.lend{color:var(--mute)}
+.lturn{margin:.35rem 0 .15rem;font-size:.92rem;color:var(--text)}
+.loglist{list-style:none;margin:0;padding:0 0 0 .6rem;border-left:2px solid var(--line);display:grid;gap:.3rem}
+.lent{font-size:.9rem;line-height:1.35}
+.lwho{font-weight:700}
+.lwhat{color:var(--brass)}
+.ltgs{display:grid;gap:.1rem;margin-top:.1rem}
+.ltg{display:block;padding-left:.5rem}
+.lo-hit,.lo-auto,.lo-failed{color:#e88a8a}
+.lo-crit{color:#ff6b6b;font-weight:700}
+.lo-miss,.lo-saved{color:var(--mute)}
+.ldmg{color:#ff8f8f}
+.lheal{color:var(--ok,#6cc08b)}
+.ltotals{margin:.5rem 0 0;font-size:.88rem;color:var(--text)}
+.plog{margin-top:1rem}
+.logticker{position:absolute;left:.6rem;top:.6rem;z-index:6;max-width:min(30rem,calc(100% - 1.2rem));background:rgba(10,13,20,.92);border:1px solid var(--line);border-radius:10px;padding:.45rem .7rem;cursor:pointer;box-shadow:0 6px 24px rgba(0,0,0,.4)}
+.logticker[hidden]{display:none}
+.logticker .loglist{border-left:0;padding:0}
+.hasnew{position:relative}
+.hasnew::after{content:"";position:absolute;top:4px;right:4px;width:8px;height:8px;border-radius:50%;background:var(--brass)}
+.lround.lstart{color:var(--text)}
+
+/* The ruler (measuring on the map) */
+.mv.measuring,.mv.measuring .tok{cursor:crosshair}
+.mv-over .ruler{pointer-events:none}
+.ruler .ruhalo{fill:none;stroke:rgba(10,13,20,.75);stroke-linecap:round;stroke-linejoin:round}
+.ruler .ruline{fill:none;stroke:#f4f1e6;stroke-linecap:round;stroke-linejoin:round}
+.ruler .rustart{fill:rgba(244,241,230,.25);stroke:#f4f1e6}
+.ruler .rudot{fill:#f4f1e6;stroke:#161b25}
+.ruler text{fill:#fff;stroke:#161b25;paint-order:stroke;font-family:"Atkinson Hyperlegible",system-ui,sans-serif;font-weight:700;text-anchor:middle}
+.mv-rinfo{position:absolute;left:50%;bottom:.7rem;transform:translateX(-50%);z-index:7;display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;justify-content:center;max-width:calc(100% - 1.4rem);background:rgba(10,13,20,.92);color:var(--text,#e9ebf1);border:1px solid var(--line,#3b4760);border-radius:10px;padding:.4rem .5rem .4rem .8rem;font-size:.93rem;box-shadow:0 6px 24px rgba(0,0,0,.4)}
+.mv-rinfo[hidden]{display:none}
+.mv-rinfo b{font-size:1.1rem;color:var(--brass,#d4aa5c)}
+.mv-rinfo span span{color:var(--mute,#98a4bc)}
+
+/* The party's sheets with room to breathe: on the main screen the sheets always get a good height (the tab scrolls if it
+   must); on a screen of their own (a window, or ?view=party) the summary takes less of the height and the sheets share the width. */
+#paneParty{overflow:auto}
+#glanceRegion{max-height:34%}
+#paneParty #cardsRegion{min-height:min(540px,82vh)}
+#paneParty.popped,body[data-view="party"] #paneParty{overflow:hidden}
+#paneParty.popped #glanceRegion,body[data-view="party"] #glanceRegion{max-height:25%}
+#paneParty.popped #cardsRegion,body[data-view="party"] #paneParty #cardsRegion{min-height:0}
+#paneParty.popped #party>.pcard,body[data-view="party"] #party>.pcard{flex:1 0 400px;max-width:620px}
+#paneParty.popped #party>.pcard.is-collapsed,body[data-view="party"] #party>.pcard.is-collapsed{flex:0 0 56px}
+.poproot>#paneParty{flex:1;min-height:0}
+body[data-view="party"] .app{grid-template-columns:minmax(0,1fr)}
+body[data-view="party"] .side,body[data-view="party"] .tabs,body[data-view="party"] #popMapWrap{display:none}
+#partyHolder{align-items:center;justify-content:center;text-align:center;padding:2rem}
+body[data-view="party"] .top>label.check{display:none}   /* (the map's switches aren't needed on the party's own screen) */
+/* lycanthropy (lycan.js, lycanui.js) */
+.lycbox .lycnow{margin:.1rem 0 .4rem;font-size:1.02rem}
+.lycforms{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center}
+.lycchip{display:inline-block;padding:.2rem .6rem;border:1px solid var(--line);border-radius:999px;font-size:.85rem;color:var(--muted)}
+.lycchip.on{background:var(--accent,#d4a64a);border-color:var(--accent,#d4a64a);color:#1a1408;font-weight:600}
+.lycwarn{margin:.45rem 0;padding:.45rem .6rem;border-left:3px solid #c9772b;background:rgba(201,119,43,.12);border-radius:6px;font-size:.9rem}
+.lycfacts,.lyctraits{margin:.4rem 0 .2rem;padding-left:1.1rem}
+.lycfacts li,.lyctraits li{margin:.18rem 0}
+.lycoff{opacity:.5}
+.lycnote{white-space:pre-wrap;font-style:italic;color:var(--muted)}
+.gearrow.lycatk .rollbtn[disabled]{opacity:.45}
+dialog.lycdlg{max-width:min(46rem,96vw)}
+.lycform .setgroup{margin:.6rem 0}
+.lycrow{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center;margin:.3rem 0}
+.lycrow .cf{min-width:7rem;flex:1}
+.lycrow .cf.lycnum{max-width:6rem}
+.lycabil{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:.4rem}
+.lycformrow,.lyctrait{border:1px solid var(--line);border-radius:10px;padding:.45rem .6rem;margin:.4rem 0}
+.lyctrait textarea{width:100%}
+.lyctrait input[data-t="name"],.lyctrait input[data-a="name"]{flex:1;min-width:8rem}
+.lycdice{width:5rem}.lyctype{width:7rem}
+.lyctrait input[data-a="extra"],.lyctrait input[data-a="stext"]{flex:1;min-width:10rem}
+.lycpic{display:inline-flex;gap:.35rem;align-items:center}
+.lycpic img{width:34px;height:34px;border-radius:50%;object-fit:cover;border:1px solid var(--line)}
+.lent.lnote .lwhat{font-style:italic}
+/* wild magic (surge.js, surgeui.js) */
+.surgewrap{margin-top:.7rem;padding-top:.6rem;border-top:1px dashed var(--line)}
+.surgebox{margin:.4rem 0;padding:.55rem .7rem;border:1px solid #7a4fc9;border-radius:10px;background:rgba(122,79,201,.12)}
+.surgeroll{margin:.15rem 0}
+.surgetext{margin:.35rem 0;font-style:italic}
+.surgefx{margin:.35rem 0 .2rem}
+.surgefxn{margin:.2rem 0 0;font-size:.82rem;color:var(--muted);text-transform:capitalize}
+.surgeask{margin:.3rem 0}
+dialog.surgedlg{max-width:min(48rem,96vw)}
+.srows{list-style:none;margin:.5rem 0;padding:0;max-height:52vh;overflow:auto}
+.srow{border-bottom:1px solid var(--line);padding:.3rem 0}
+.srowhead{display:flex;align-items:center;gap:.35rem}
+.srowhead input[type=number]{width:4.2rem}
+.srowtext{flex:1;text-align:left;background:none;border:0;color:var(--text);padding:.2rem .3rem;border-radius:6px;cursor:pointer;font:inherit}
+.srowtext:hover{background:rgba(255,255,255,.05)}
+.sauto{color:#a98ce6}
+.srow textarea{width:100%;margin:.3rem 0}
+.sfxs{display:flex;flex-direction:column;gap:.35rem}
+.sfx{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;border:1px solid var(--line);border-radius:8px;padding:.35rem .45rem}
+.sfx .cf.sfxn{max-width:6.5rem}.sfx .cf.sfxd{max-width:7rem}
+.sfx input[data-x="fail"]{flex:1;min-width:10rem}

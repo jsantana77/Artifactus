@@ -13,6 +13,7 @@ import { subclassEffects } from "./subeffects.js";
      shield and focus: equipped, focusDc (a magic focus's bonus also raises the spell save DC) }
    `from` is the inventory item it came from, when the DM gave it. */
 import { effAbilities, ABK } from "./races.js";
+import { lycAc } from "./lycan.js";
 
 export const DTYPES = ["acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison", "psychic", "radiant", "slashing", "thunder"];
 export const PROPS = { ammunition: "Ammunition", finesse: "Finesse", heavy: "Heavy", light: "Light", loading: "Loading", reach: "Reach", thrown: "Thrown", twohanded: "Two-handed", versatile: "Versatile" };
@@ -226,12 +227,14 @@ export function acOf(c) {
     base = o.v;
     parts.push(...o.p);
   }
-  const computed = base + fx.ac;
+  const ly = lycAc(c);   // lycanthropy: a form's natural armor (+1 in wolf or hybrid form, say)
+  const computed = base + fx.ac + ly.ac;
   if (fx.ac) parts.push(`+${fx.ac} ${fx.acFrom}`);
+  if (ly.ac) parts.push(`${ly.ac > 0 ? "+" : "−"}${Math.abs(ly.ac)} ${ly.from}`);
   const mode = c?.combat?.acMode || "";
   const auto = mode === "auto" || (mode !== "typed" && !!best);
-  const typed = (Number(c?.combat?.ac) || 0) + fx.ac;
-  return { ac: auto ? computed : typed, auto, computed, typed, parts, notes, canAuto: true, armor: best ? best.g.name : "" };
+  const typed = (Number(c?.combat?.ac) || 0) + fx.ac + ly.ac;
+  return { ac: auto ? computed : typed, auto, computed, typed, parts, notes, canAuto: true, armor: best ? best.g.name : "", lyc: ly };
 }
 
 /* One line for an inventory list or a card. */

@@ -72,7 +72,8 @@
 //   GET|PUT /api/gngformats               the DM account's saved setup formats  { formats }
 // A DM proves who they are with either the table PIN or "acct:<token>" in the x-pin header; the token only
 // works for tables the account owns. Player requests for a locked character carry the header x-player.
-import { raceById } from "../../public/races.js";
+import { raceById, effAbilities } from "../../public/races.js";
+import { cleanLyc, lycAttacks, lycLimits } from "../../public/lycan.js";
 import { cleanGearList, gearAttack, weaponOf } from "../../public/gear.js";
 import { ridersFor, smiteDice } from "../../public/riders.js";
 import { subclassEffects } from "../../public/subeffects.js";
@@ -81,8 +82,10 @@ import { classEffects, cleanCls } from "../../public/classfeatures.js";
 import { cleanClasses } from "../../public/multiclass.js";
 import { cleanHb, cleanRequests, protectHomebrew, hbActive } from "../../public/homebrew.js";
 import { withGear, plainStats, hasGearAttacks, shieldBonus, COINS, cleanItemList, overCap, itemForPlayers } from "../../public/npcgear.js";
+import { entryFromAct, isFightRoll, logForPlayers, LOG_MAX } from "../../public/combatlog.js";
 import { getStore } from "@netlify/blobs";
-import { parseDefenses, classifySpell, resolveAction, summarize, pcFromSheet, parseBonus, parseDamageText, parseAc, parseSaveList, modOf } from "../../public/actionrules.js";
+import { parseDefenses, classifySpell, resolveAction, applyDefenses, summarize, pcFromSheet, parseBonus, parseDamageText, parseAc, parseSaveList, modOf } from "../../public/actionrules.js";
+import { tablesOf, runSurge, isWildSorcerer, wildRule, sorcererSpell } from "../../public/surge.js";
 
 const reply = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -133,6 +136,7 @@ function publicView(s) {
       return e.type === "pc" ? rest : { ...rest, hp: null, maxHp: null, initMod: undefined, cid: undefined, ac: undefined };   // players don't see enemy HP, initiative bonuses, or which library entry a token came from
     });
   const forPlayers = (list) => (Array.isArray(list) ? list : []).map(itemForPlayers);   // (an item's dormant powers stay with the DM)
+  const clog = logForPlayers(s.clog, s.ents);   // (hidden tokens unnamed; no one's remaining hit points are in it anyway)
   const inv = { stash: forPlayers(s.inv?.stash) };
   for (const e of ents) if (e.type === "pc") inv[e.id] = forPlayers(s.inv?.[e.id]);
   const init = s.init || {};
@@ -144,8 +148,10 @@ function publicView(s) {
   return {
     ...s,
     ver: undefined,   // (the DM screens' sync counter)
+    wild: undefined,   // (the DM's wild magic tables: a surge is a surprise)
     ents,
     inv,
+    clog,
     shopView,
     objectives: (s.objectives || []).filter((o) => !o.hidden).map(({ loc, ...o }) => o),   // which saved map an objective is tied to is the DM's business
     init: {
@@ -246,6 +252,7 @@ function cleanChar(c) {
     items: cleanItemList(c.items),   // the character's own equipment, from before a campaign (it moves to the DM's inventory on joining one)
     feats: cleanFeats(c.feats),
     cls: cleanCls(c.cls),
+    lyc: cleanLyc(c.lyc),   // lycanthropy, from the DM (players can't change it)
     info: {
       class: mcl.length ? mcl[0].cls : str(info.class, 40), subclass: mcl.length ? mcl[0].sub : str(info.subclass, 60), race: str(info.race, 40), background: str(info.background, 40),
       alignment: str(info.alignment, 40), player: str(info.player, 40), xp: str(info.xp, 20), level: mcl.length ? Math.min(20, mcl.reduce((t, e) => t + e.level, 0)) : num(info.level, 1, 20, 1),
@@ -420,7 +427,7 @@ async function acctFromToken(store, token) {
   return a && (await acctToken(a)) === `${id}.${sig}` ? a : null;
 }
 async function purgeRoom(store, room) {
-  const kinds = ["state", "map", "fog", "thumb", "img", "pano", "panothumb", "sub", "pcu", "mvreq", "pings", "roll", "sheet", "login", "lib", "camp", "bestiary", "locs", "own", "joinreq", "buyreq", "dmnotes", "meta"];
+  const kinds = ["state", "map", "fog", "thumb", "img", "pano", "panothumb", "sub", "pcu", "mvreq", "pings", "roll", "sheet", "login", "lib", "camp", "bestiary", "locs", "own", "joinreq", "buyreq", "dmnotes", "clogs", "meta"];
   for (const k of [...kinds, "pic/sheet"]) {   // (pic/sheet/ROOM/...: portraits of characters kept with the table)
     const { blobs } = await store.list({ prefix: `${k}/${room}` });
     await Promise.all(blobs.map((b) => store.delete(b.key)));
@@ -497,6 +504,23 @@ async function mutateState(store, room, fn) {
   return out;
 }
 
+/* Adding to the combat log (state.clog) during a fight. Two of these can land at once (two players attacking together), and the
+   table state has no atomic append, so each one checks its entry made it and tries again if another write crossed it. */
+async function appendLog(store, room, make) {
+  for (let tries = 0; tries < 3; tries++) {
+    let entry = null;
+    const out = await mutateState(store, room, (st) => {
+      if (!st.init?.on) return false;   // (only during a fight)
+      entry = make({ cid: st.init.cid || "", r: st.init.round || 1, turn: st.init.turnId || "" });
+      if (!entry) return false;
+      st.clog = [...(Array.isArray(st.clog) ? st.clog : []), entry].slice(-LOG_MAX);
+    });
+    if (!out || !entry) return;
+    const now = await store.get(`state/${room}`, { type: "json" });
+    if ((now?.clog || []).some((x) => x.id === entry.id) || Number(now?.ver) > Number(out.ver) + 3) return;
+  }
+}
+
 /* Hit points after damage or healing, the way the DM page does it. */
 function applyToEnt(e, dealt, healed) {
   if (!e) return;
@@ -539,6 +563,22 @@ async function applyRecord(store, room, rec, only) {
   await mutateState(store, room, (st) => { for (const t of todo) applyToEnt((st.ents || []).find((e) => e.id === t.id), t.dealt, t.healed); });
   for (const t of todo) rec.applied[t.id] = true;
   return todo.map((t) => t.id);
+}
+
+/* One line in the roll feed, from the server (a wild magic check, a surge). */
+async function addFeed(store, room, line) {
+  const rec = { who: str(line.who, 30), label: str(line.label, 44), total: Math.round(Number(line.total) || 0), detail: str(line.detail, 120), nat: line.nat === 20 || line.nat === 1 ? line.nat : null, dm: !!line.dm, r: Math.random().toString(36).slice(2, 6) };
+  await store.set(`${feedPrefix(room)}${String(Date.now()).padStart(13, "0")}-${Buffer.from(JSON.stringify(rec)).toString("base64url")}`, "1");
+  const keys = await feedKeys(store, room);
+  if (keys.length > FEED_MAX) await Promise.all(keys.slice(0, keys.length - FEED_MAX).map((k) => store.delete(k)));
+}
+/* A surge's result for players: hidden creatures caught in it are "someone unseen". */
+function surgeForPlayers(res, ents) {
+  const hidden = new Set((ents || []).filter((e) => e.hidden).map((e) => e.id));
+  const r = JSON.parse(JSON.stringify(res));
+  const fix = (x) => { for (const t of x.targets || []) { delete t.ac; if (hidden.has(t.id)) t.name = "someone unseen"; } };
+  fix(r); (r.effects || []).forEach(fix);
+  return r;
 }
 
 /* What players are allowed to read of a result: no armor classes of the things they hit. */
@@ -935,6 +975,7 @@ export default async (req) => {
         if (Number(body.rev || 0) !== (cur.rev || 0)) return reply({ error: "Changed elsewhere.", current: cur }, 409);
         const out = { ...cleanSheet(body.sheet || {}), rev: (cur.rev || 0) + 1 };
         protectHomebrew(cur.char, out.char, { homebrew: true });   // (in their library: a DM's decisions stand, and changes wait for one)
+        out.char.lyc = cur.char.lyc;   // (a curse is the DM's: only a DM's save changes it)
         if (JSON.stringify(out.char.items) !== JSON.stringify(cur.char.items) && (await liveIn(id)).length) out.char.items = cur.char.items;   // (in a campaign past Session 0, the DM keeps their inventory)
         await store.setJSON(charKey(id), { ...out, name: raw?.name || a.characters.find((x) => x.id === id).name });
         return reply({ sheet: out });
@@ -1092,6 +1133,79 @@ export default async (req) => {
       return own && !own.orphan ? `char/${own.acct}/${own.charId}` : `sheet/${room}/${pid}`;
     };
     const needLogin = () => fail(401, "Log in as this character first.");
+    /* What an attack or effect needs to know about a target: armor class, saving throws, resistances and immunities. */
+    const infoFor = async (e, state, bestiary) => {
+      const creatureOf = (x) => (x.cid ? bestiary.creatures.find((c) => c.id === x.cid) : null);
+      let ac = e.ac !== undefined && e.ac !== null && e.ac !== "" && Number.isFinite(Number(e.ac)) ? Number(e.ac) : null;
+      const save = {}, defense = { resist: [], immune: [] };
+      if (e.type === "pc") {
+        const p = pcFromSheet(readSheet(await store.get(await sheetKeyFor(e.id), { type: "json" })));
+        if (ac == null) ac = p.ac;
+        Object.assign(save, p.save);
+        defense.resist = p.resist || [];   // (a raging barbarian)
+        defense.immune = p.immune || [];   // (and lycanthropy: nonmagical weapons that aren't silvered do nothing)
+        defense.nonmagical = p.nonmagical || [];
+      } else {
+        const cr = creatureOf(e);
+        if (cr) {
+          if (ac == null) ac = parseAc(cr.ac);
+          for (const k of ABIL) save[k] = modOf(cr.abilities?.[k]);
+          Object.assign(save, parseSaveList(cr.saves));
+          Object.assign(defense, parseDefenses(cr.resist));   // (the stat block's resistances and immunities)
+        }
+        if (ac != null) ac += shieldBonus(state.inv?.[e.id]);   // a shield it has equipped
+      }
+      return { id: e.id, name: e.name, ac, save, ...defense, kind: e.type === "pc" ? "" : creatureOf(e)?.kind || "" };
+    };
+    /* A wild magic surge (surge.js): the d20 if it's a check (a 1, or a 20 by the 2024 rules, surges), then a roll on the table,
+       its effect carried out on whoever it reaches, the caster's sheet changed (temporary hit points, slots, sorcery points, Tides
+       of Chaos back), and it goes on the record (for Apply), the combat log, the roll feed and over the tokens. */
+    const doSurge = async ({ actorEnt, mode, rule = "2014", tableId = "", by = "player", tides = false }) => {
+      const state = await store.get(`state/${room}`, { type: "json" });
+      const bestiary = readBestiary(await store.get(`bestiary/${room}`, { type: "json" }));
+      const who = str(actorEnt.name, 30);
+      let check = null;
+      if (mode === "check") {
+        const n = serverRng(20), on = rule === "2024" ? 20 : 1;
+        check = { d20: n, on, rule, surged: n === on };
+        await addFeed(store, room, { who, label: `Wild magic check (${on} surges)`, total: n, detail: `d20 [${n}]${check.surged ? ": a surge!" : ": no surge"}`, nat: n });
+        await pushFx(store, room, [{ token: actorEnt.id, text: check.surged ? "Surge!" : String(n), kind: check.surged ? "fail" : "neutral", vis: "all" }]);
+        if (!check.surged) return { check };
+      }
+      let sheetBox = null, pc = null;
+      if (actorEnt.type === "pc") {
+        const key = await sheetKeyFor(actorEnt.id), raw = await store.get(key, { type: "json" }), sheet = readSheet(raw);
+        sheetBox = { key, raw, sheet }; pc = pcFromSheet(sheet);
+      }
+      const cr = actorEnt.cid ? bestiary.creatures.find((c) => c.id === actorEnt.cid) : null;
+      const dc = pc ? (pc.spellDC ?? 8 + pc.prof + modOf(effAbilities(sheetBox.sheet.char).cha)) : (cr?.spellcasting?.dc ?? 10 + modOf(cr?.abilities?.cha));
+      const tables = tablesOf(state), table = tables.find((t) => t.id === cleanId(tableId)) || tables[0];
+      const res = await runSurge({ rng: serverRng, table, caster: { id: actorEnt.id, name: actorEnt.name, dc, level: pc ? pc.level : cr?.spellcasting?.level || 1 },
+        ents: state.ents || [], grid: { size: state.grid?.size, mapW: state.mapW, mapH: state.mapH }, info: (e) => infoFor(e, state, bestiary), resolve: { resolveAction, applyDefenses } });
+      if (check) res.check = check;
+      if (sheetBox) {   // what it does to the caster's own sheet
+        const sh = sheetBox.sheet, c = sh.char, lv = () => Object.keys(sh.slots || {}).map(Number).sort((a, b) => a - b);
+        let touched = false;
+        if (res.sheet.temp) { c.combat.tempHp = Math.max(Number(c.combat.tempHp) || 0, res.sheet.temp); touched = true; }
+        for (let i = 0; i < (res.sheet.slot || 0); i++) { const l = lv().find((x) => sh.slots[x].used > 0); if (l) { sh.slots[l].used -= 1; touched = true; res.notes.push(`${actorEnt.name} regains a level ${l} spell slot.`); } else res.notes.push(`${actorEnt.name} has no spent spell slots to get back.`); }
+        for (let i = 0; i < (res.sheet.loseslot || 0); i++) { const l = lv().find((x) => sh.slots[x].used < sh.slots[x].max); if (l) { sh.slots[l].used += 1; touched = true; res.notes.push(`${actorEnt.name} loses a level ${l} spell slot.`); } else res.notes.push(`${actorEnt.name} has no spell slots left to lose.`); }
+        if (res.sheet.sorc) { c.cls ||= { used: {}, raging: false }; c.cls.used ||= {}; c.cls.used.sorc = res.sheet.sorc === "all" ? 0 : Math.max(0, (Number(c.cls.used.sorc) || 0) - res.sheet.sorc); if (res.sheet.sorc === "all") res.notes.push(`${actorEnt.name} regains all their sorcery points.`); touched = true; }
+        if (tides && c.cls?.used?.tides) { delete c.cls.used.tides; touched = true; res.notes.push("Tides of Chaos is back."); }
+        if (touched) { const out = { ...cleanSheet(sh), rev: (sh.rev || 0) + 1 }; await store.setJSON(sheetBox.key, sheetBox.raw?.name ? { ...out, name: sheetBox.raw.name } : out); }
+      } else if (res.sheet.slot || res.sheet.loseslot || res.sheet.sorc) res.notes.push("(Spell slots and sorcery points: a creature's are yours to track.)");
+      delete res.sheet;
+      const rec = { id: Math.random().toString(36).slice(2, 9), t: Date.now(), by, res, applied: {} };
+      if (state.autoApply) await applyRecord(store, room, rec);
+      const acts = (await store.get(`acts/${room}`, { type: "json" })) || { list: [] };
+      await store.setJSON(`acts/${room}`, { list: [rec, ...(acts.list || [])].slice(0, 40) });
+      await appendLog(store, room, (at) => ({ id: `n${rec.id}`, ...at, t: Date.now(), k: "note", who, text: str(`Wild Magic Surge (${res.roll}): ${res.text}`, 300) }));
+      if (res.targets.length) await appendLog(store, room, (at) => ({ ...entryFromAct(res, { ...at, by, shown: true }), id: `a${rec.id}` }));
+      await addFeed(store, room, { who, label: `Wild Magic Surge: ${res.roll} on d${table.die}`, total: res.roll, detail: res.text });
+      const fx = [{ token: actorEnt.id, text: "Surge!", kind: "fail", vis: "all" }];
+      for (const t of res.targets) { if (t.dealt > 0) fx.push({ token: t.id, text: `−${t.dealt}`, kind: "fail", vis: "all" }); if (t.healed > 0) fx.push({ token: t.id, text: `+${t.healed}`, kind: "heal", vis: "all" }); }
+      await pushFx(store, room, fx);
+      return { check, res, id: rec.id, applied: rec.applied };
+    };
 
     // The party, for the players' Party tab: each player character on the map with what a party would know about each other
     // (race, class and level, armor class, speed, ability scores, proficiencies, gear and feats). Backstory, personality,
@@ -1258,6 +1372,8 @@ export default async (req) => {
       await store.set(key, "1");
       const keys = await feedKeys(store, room);
       if (keys.length > FEED_MAX) await Promise.all(keys.slice(0, keys.length - FEED_MAX).map((k) => store.delete(k)));
+      // an attack or damage roll during a fight goes into the combat log too
+      if (isFightRoll(rec.label)) await appendLog(store, room, (at) => ({ id: `r${rec.r}${Date.now().toString(36)}`, ...at, t: Date.now(), k: "roll", who: rec.who, label: rec.label, total: rec.total, ...(rec.nat ? { nat: rec.nat } : {}) }));
       // A player's roll shows over their token for everyone; a Perception roll may notice something hidden nearby.
       let found = [];
       if (!b.dm && b.pid) {
@@ -1287,7 +1403,7 @@ export default async (req) => {
       const mode = b.mode === "adv" || b.mode === "dis" ? b.mode : "normal";
       const bestiary = readBestiary(await store.get(`bestiary/${room}`, { type: "json" }));
       const creatureOf = (e) => (e.cid ? bestiary.creatures.find((c) => c.id === e.cid) : null);
-      let action, casterLevel = 1, slotUsed = null, sheetBox = null, smiteLv = 0, riderBox = null;
+      let action, casterLevel = 1, slotUsed = null, sheetBox = null, smiteLv = 0, riderBox = null, castEntry = null;
       const spellFor = async (name, level) => { const entry = await spellEntry(store, room, req, name); return { entry, profile: classifySpell(entry || { name, level, desc: "" }) }; };
 
       if (actorEnt.type === "pc") {
@@ -1297,15 +1413,21 @@ export default async (req) => {
         if (b.kind === "attack") {
           const a = sheet.char.attacks.find((x) => x.id === cleanId(b.ref));
           const g = a ? null : (sheet.char.gear || []).find((x) => x.id === cleanId(b.ref) && x.kind === "weapon");
-          if (!a && !g) return fail(400, "That attack isn't on the character sheet.");
-          if (g) {   // a weapon from the gear list: worked out here from the sheet, the same way the sheet shows it
+          const nat = a || g ? null : lycAttacks(sheet.char, effAbilities(sheet.char), sheet.char.info?.level).find((x) => x.id === cleanId(b.ref));   // lycanthropy's bite and claws
+          if (!a && !g && !nat) return fail(400, "That attack isn't on the character sheet.");
+          const lim = lycLimits(sheet.char);
+          if (nat) {
+            if (!nat.usable) return fail(409, `${nat.name}: only in ${nat.forms} form.`);
+            action = { type: "attack", name: nat.name, bonus: nat.bonus, damage: parseDamageText(nat.damage), ...(nat.save ? { save: nat.save } : {}) };
+          } else if (!lim.gear) return fail(409, `In ${lim.form.toLowerCase()} form you can't use weapons: use your natural attacks.`);
+          else if (g) {   // a weapon from the gear list: worked out here from the sheet, the same way the sheet shows it
             if (!hbActive(g)) return fail(409, "Your DM hasn't approved that weapon yet.");
             const ga = gearAttack(sheet.char, g);
-            action = { type: "attack", name: ga.name, bonus: ga.bonus, damage: parseDamageText(ga.damage) };
+            action = { type: "attack", name: ga.name, bonus: ga.bonus, damage: parseDamageText(ga.damage), magical: (Number(g.magic) || 0) > 0 || /silver/i.test(g.name || "") };
           } else {
             const bonus = parseBonus(a.bonus);
             if (!Number.isFinite(bonus)) return fail(400, `Enter ${a.name || "the attack"}'s bonus on the sheet first, like +5.`);
-            action = { type: "attack", name: a.name || "Attack", bonus, damage: parseDamageText(a.damage) };
+            action = { type: "attack", name: a.name || "Attack", bonus, damage: parseDamageText(a.damage), magical: /\+\d|magic|silver/i.test(a.name || "") };
           }
           action.critMin = subclassEffects(sheet.char).critMin;
           // Riders the player switched on: only those this character and weapon allow; a smite needs a slot left
@@ -1317,7 +1439,8 @@ export default async (req) => {
         } else if (b.kind === "spell") {
           const sp = sheet.spells.find((x) => x.id === cleanId(b.ref)) || sheet.spells.find((x) => x.name.toLowerCase() === String(b.ref || "").toLowerCase());
           if (!sp) return fail(400, "That spell isn't on the character sheet.");
-          const { profile } = await spellFor(sp.name, sp.level);
+          const { entry: spEntry, profile } = await spellFor(sp.name, sp.level);
+          castEntry = spEntry;
           action = { type: "spell", name: sp.name, level: sp.level, profile, dc: pc.spellDC, atk: pc.spellAtk, spellMod: pc.spellMod };
           casterLevel = pc.level;
           if (sp.level > 0) {
@@ -1335,7 +1458,8 @@ export default async (req) => {
         if (b.kind === "attack") {
           const a = (cr.attacks || []).find((x) => x.id === cleanId(b.ref));
           if (!a) return fail(400, "That attack isn't on the stat block.");
-          action = { type: "attack", name: a.name || "Attack", bonus: a.bonus, damage: a.damage || [], save: a.save, noRoll: a.kind === "other" || a.kind === "save" };
+          const magical = /weapon attacks are magical|magic weapons?\b/i.test((cr.features || []).map((f) => f.text).join(" ")) || /silver|magic/i.test(`${a.name} ${a.notes || ""}`);
+          action = { type: "attack", name: a.name || "Attack", bonus: a.bonus, damage: a.damage || [], save: a.save, noRoll: a.kind === "other" || a.kind === "save", magical };
         } else if (b.kind === "spell") {
           const sc = cr.spellcasting;
           const sp = (sc?.spells || []).find((x) => x.id === cleanId(b.ref)) || (sc?.spells || []).find((x) => x.name.toLowerCase() === String(b.ref || "").toLowerCase());
@@ -1347,26 +1471,7 @@ export default async (req) => {
         } else return fail(400, "Choose an attack or a spell.");
       }
 
-      const infoOf = async (e) => {
-        let ac = e.ac !== undefined && e.ac !== null && e.ac !== "" && Number.isFinite(Number(e.ac)) ? Number(e.ac) : null;
-        const save = {}, defense = { resist: [], immune: [] };
-        if (e.type === "pc") {
-          const p = pcFromSheet(readSheet(await store.get(await sheetKeyFor(e.id), { type: "json" })));
-          if (ac == null) ac = p.ac;
-          Object.assign(save, p.save);
-          defense.resist = p.resist || [];   // (a raging barbarian)
-        } else {
-          const cr = creatureOf(e);
-          if (cr) {
-            if (ac == null) ac = parseAc(cr.ac);
-            for (const k of ABIL) save[k] = modOf(cr.abilities?.[k]);
-            Object.assign(save, parseSaveList(cr.saves));
-            Object.assign(defense, parseDefenses(cr.resist));   // (the stat block's resistances and immunities)
-          }
-          if (ac != null) ac += shieldBonus(state.inv?.[e.id]);   // a shield it has equipped
-        }
-        return { id: e.id, name: e.name, ac, save, ...defense, kind: e.type === "pc" ? "" : creatureOf(e)?.kind || "" };
-      };
+      const infoOf = (e) => infoFor(e, state, bestiary);
       const targets = [];
       for (const e of tEnts) targets.push(await infoOf(e));
       const res = resolveAction({ actor: { id: actorEnt.id, name: actorEnt.name }, action, targets, rng: serverRng, mode, slot: slotUsed, casterLevel });
@@ -1388,9 +1493,24 @@ export default async (req) => {
         if (smiteLv) res.notes.push(`Divine Smite used a level ${smiteLv} spell slot.`);
       }
       const rec = { id: Math.random().toString(36).slice(2, 9), t: Date.now(), by: actorEnt.type === "pc" ? "player" : "dm", res, applied: {} };
-      if (state.autoApply) await applyRecord(store, room, rec);
+      // A Wild Magic sorcerer's spell with a slot: the chance of a surge (surge.js), by their rules
+      let autoSurge = null;
       const acts = (await store.get(`acts/${room}`, { type: "json" })) || { list: [] };
+      if (actorEnt.type === "pc" && b.kind === "spell" && slotUsed && sheetBox && isWildSorcerer(sheetBox.sheet.char) && sorcererSpell(castEntry, sheetBox.sheet.char)) {
+        const ch = sheetBox.sheet.char, rule = wildRule(ch, state.rules), tides = (Number(ch.cls?.used?.tides) || 0) > 0;
+        const tag = state.init?.on ? `${state.init.cid || ""}:${state.init.round || 1}:${state.init.turnId || ""}` : "";
+        if (rule === "2024" && tides) autoSurge = { mode: "table", rule, tides: true };   // Tides of Chaos spent: this spell surges, and gives it back
+        else if (rule === "2024") {   // their choice, once a turn
+          const rolled = tag && acts.list.some((x) => x.res?.actor?.id === actorEnt.id && x.surge?.used && x.surge.tag === tag);
+          if (!rolled) { rec.surge = { offer: true, rule, tag }; res.surgeOffer = true; }
+        } else if (tides) rec.surge = { ask: "tides", rule };   // 2014: the DM can make them surge, and they get Tides back
+        else if (state.rules?.wild?.r14 === "always") autoSurge = { mode: "check", rule };
+        else rec.surge = { ask: "d20", rule };   // 2014: the DM decides whether they roll
+      }
+      if (state.autoApply) await applyRecord(store, room, rec);
       await store.setJSON(`acts/${room}`, { list: [rec, ...(acts.list || [])].slice(0, 40) });
+      // into the combat log, for everyone (a DM roll's dice only if the DM showed them)
+      await appendLog(store, room, (at) => ({ ...entryFromAct(res, { ...at, by: rec.by, shown: rec.by === "player" || b.visible === true }), id: `a${rec.id}` }));
 
       // the numbers over the tokens: the attacker's roll, or each target's own saving throw (green for a hit or a save, red for a miss or a fail)
       const shown = rec.by === "player" || b.visible === true ? "all" : "dm";
@@ -1413,7 +1533,41 @@ export default async (req) => {
         const keys = await feedKeys(store, room);
         if (keys.length > FEED_MAX) await Promise.all(keys.slice(0, keys.length - FEED_MAX).map((k) => store.delete(k)));
       }
-      return reply({ ok: true, id: rec.id, result: dm ? res : playerView(res), applied: rec.applied });
+      let surge;
+      if (autoSurge) {
+        const o = await doSurge({ actorEnt, mode: autoSurge.mode, rule: autoSurge.rule, tides: !!autoSurge.tides, by: "player" });
+        surge = { check: o.check, id: o.id, result: o.res ? (dm ? o.res : surgeForPlayers(o.res, state.ents)) : null };
+      }
+      return reply({ ok: true, id: rec.id, result: dm ? res : playerView(res), applied: rec.applied, ...(surge ? { surge } : {}) });
+    }
+
+    // Wild magic: a check or a surge (surge.js). { from: a record that offers one (a 2024 sorcerer's own choice) or asks the DM
+    // (2014) } or, the DM only, { actor, mode: "check" | "table", table }: anyone, from any table (a wild magic zone...).
+    if (route === "surge" && req.method === "POST") {
+      const b = await req.json().catch(() => ({}));
+      const dm = await isDm(req.headers.get("x-pin"));
+      const state = await store.get(`state/${room}`, { type: "json" });
+      if (!state) return fail(404, "No table with that code.");
+      let actorEnt, mode, rule = "2014", tides = false;
+      if (b.from) {
+        const acts = (await store.get(`acts/${room}`, { type: "json" })) || { list: [] };
+        const rec = acts.list.find((x) => x.id === cleanId(b.from));
+        if (!rec?.surge || rec.surge.used) return fail(409, "That chance to surge has passed.");
+        actorEnt = (state.ents || []).find((e) => e.id === rec.res?.actor?.id);
+        if (!actorEnt) return fail(400, "That character isn't on the map.");
+        if (rec.surge.offer) { if (!dm && !(await mayActAs(actorEnt.id))) return needLogin(); mode = "check"; rule = "2024"; }
+        else { if (!dm) return fail(401, "Only the DM can do that."); mode = rec.surge.ask === "tides" ? "table" : "check"; rule = rec.surge.rule || "2014"; tides = rec.surge.ask === "tides"; }
+        rec.surge.used = true;
+        await store.setJSON(`acts/${room}`, acts);
+      } else {
+        if (!dm) return fail(401, "Only the DM can do that.");
+        actorEnt = (state.ents || []).find((e) => e.id === cleanId(b.actor));
+        if (!actorEnt || actorEnt.type === "object") return fail(400, "Choose a creature or character on the map.");
+        mode = b.mode === "check" ? "check" : "table";
+        if (mode === "check" && actorEnt.type === "pc") rule = wildRule(readSheet(await store.get(await sheetKeyFor(actorEnt.id), { type: "json" })).char, state.rules);
+      }
+      const o = await doSurge({ actorEnt, mode, rule, tableId: b.table, tides, by: actorEnt.type === "pc" ? "player" : "dm" });
+      return reply({ ok: true, check: o.check || null, id: o.id || null, result: o.res ? (dm ? o.res : surgeForPlayers(o.res, state.ents)) : null, applied: o.applied || {} });
     }
 
     // The DM's record of what was used, and applying its damage or healing to the tokens.
@@ -1444,6 +1598,31 @@ export default async (req) => {
         return reply({ ok: true });
       }
       return reply(readFeed(keys, room, FEED_MAX));
+    }
+
+    // Past fights' combat logs. The DM's screen files the last fight away when a new one starts; anyone at the table can read
+    // them (players get their copy: hidden tokens unnamed, unshared dice left out).
+    if (route === "clogs" && (req.method === "GET" || req.method === "POST")) {
+      const cur = (await store.get(`clogs/${room}`, { type: "json" })) || { list: [] };
+      if (req.method === "GET") {
+        if (!(await isDm(req.headers.get("x-pin")))) {
+          const ents = ((await store.get(`state/${room}`, { type: "json" }))?.ents) || [];
+          return reply({ list: cur.list.map((f) => ({ ...f, entries: logForPlayers(f.entries, ents) })) });
+        }
+        return reply(cur);
+      }
+      const denied = await dmOnly();
+      if (denied) return denied;
+      const b = await req.json().catch(() => ({}));
+      const entries = (Array.isArray(b.entries) ? b.entries : []).filter((e) => e && typeof e === "object" && typeof e.k === "string").slice(-LOG_MAX);
+      const cid = String(b.cid || "").slice(0, 24);
+      if (!entries.length || cur.list.some((f) => f.cid === cid && cid)) return reply({ ok: true, skipped: true });
+      const ts = entries.map((e) => Number(e.t) || 0).filter(Boolean);
+      const fight = { cid, t0: Math.min(...ts), t1: Math.max(...ts), rounds: Math.max(0, ...entries.map((e) => Number(e.r) || 0)), entries };
+      const list = [fight, ...cur.list].slice(0, 20);
+      if (JSON.stringify(list).length > 1500000) list.splice(10);
+      await store.setJSON(`clogs/${room}`, { list });
+      return reply({ ok: true });
     }
 
     // The DM's own notes for this campaign (the Notes tab: puzzles, plot points, challenges...). Never sent to players.
@@ -1523,6 +1702,7 @@ export default async (req) => {
       if (!(await isDm(req.headers.get("x-pin")))) {
         protectHomebrew(cur.char, out.char, state.rules);   // only the DM decides on homebrew
         if (state.stage !== "s0") out.char.items = cur.char.items;   // and past Session 0, what a character carries is the DM's inventory: a player can't add to it here
+        out.char.lyc = cur.char.lyc;   // a curse (lycanthropy) is the DM's to give, change and lift
       }
       await store.setJSON(key, raw?.name ? { ...out, name: raw.name } : out);
       return reply({ sheet: out });

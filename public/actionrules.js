@@ -2,6 +2,7 @@ import { classEffects } from "./classfeatures.js";
 import { effSaves } from "./feats.js";
 import { gearEffects, acOf } from "./gear.js";
 import { effAbilities } from "./races.js";
+import { lycDefense } from "./lycan.js";
 /* The rules for using an attack or a spell on one or more targets: what kind of spell it is, how its damage scales, whether an attack
    hits, whether a target makes its saving throw, and how much damage that ends up as.
 
@@ -178,7 +179,8 @@ export function pcFromSheet(sheet) {
   const cast = ABIL.includes(c.cast) ? c.cast : "";
   const fx = gearEffects(c);   // an equipped shield and magic focus
   const acr = acOf(c);   // (worked out from armor when it's set to, otherwise what they typed plus a shield)
-  return { level, prof, resist: cx.resist, ac: acr.auto ? acr.ac : Number.isFinite(Number(c.combat?.ac)) && c.combat?.ac !== "" ? Number(c.combat.ac) + fx.ac : null, save,
+  const ly = lycDefense(c);   // lycanthropy: immune to nonmagical weapons that aren't silvered, and anything else the curse gives
+  return { level, prof, resist: [...(cx.resist || []), ...ly.resist], immune: ly.immune, nonmagical: ly.nonmagical, ac: acr.auto ? acr.ac : Number.isFinite(Number(c.combat?.ac)) && c.combat?.ac !== "" ? acr.typed : null, save,
     cast, spellMod: cast ? modOf(ab[cast]) : 0, spellDC: cast ? 8 + prof + modOf(ab[cast]) + fx.spellDc : null, spellAtk: cast ? prof + modOf(ab[cast]) + fx.spellAtk : null };
 }
 
@@ -201,10 +203,15 @@ const withBonus = (r, bonus) => ({ total: r.nat + bonus, nat: r.nat, detail: r.d
 /* Resistances and immunities: each target's damage is worked out again with resisted types halved and immune ones dropped
    (after the half for a successful save). A target lists them as { resist: [types], immune: [types] }. */
 export function resolveAction(args) {
-  const out = resolveActionCore(args);
+  return applyDefenses(resolveActionCore(args), args);
+}
+/* (also for results made elsewhere: a wild magic surge's blast) */
+export function applyDefenses(out, args) {
   for (const tr of out.targets) {
     const t = (args.targets || []).find((x) => x.id === tr.id);
-    const rs = new Set(t?.resist || []), im = new Set(t?.immune || []);
+    // (a lycanthrope ignores bludgeoning, piercing and slashing from attacks that aren't magical or silvered; spells are magical)
+    const nm = args.action?.type === "attack" && !args.action.magical ? (t?.nonmagical || []) : [];
+    const rs = new Set(t?.resist || []), im = new Set([...(t?.immune || []), ...nm]);
     if ((!rs.size && !im.size) || !tr.dealt) continue;
     const cut = (p, k = 1) => (im.has(p.type) ? 0 : rs.has(p.type) ? (p.total * k) / 2 : p.total * k);
     let dealt = null;
@@ -215,7 +222,12 @@ export function resolveAction(args) {
       const shots = out.shots.filter((s) => s.target === tr.id && s.damage && s.outcome !== "unknown" && s.outcome !== "miss");
       if (shots.length) dealt = shots.reduce((s, sh) => s + sh.damage.parts.reduce((a, p) => a + Math.floor(cut(p)), 0), 0);
     }
-    if (dealt != null && dealt !== tr.dealt) { tr.dealt = dealt; tr.defended = im.size && dealt === 0 ? "immune" : "resisted"; }
+    if (dealt != null && dealt !== tr.dealt) {
+      tr.dealt = dealt; tr.defended = im.size && dealt === 0 ? "immune" : "resisted";
+      const hitTypes = new Set([...out.shots.filter((x) => x.target === tr.id).flatMap((x) => (x.damage?.parts || []).map((p) => p.type)), ...(out.damageRoll?.parts || []).map((p) => p.type)]);
+      const shrugged = nm.filter((ty) => hitTypes.has(ty));
+      if (shrugged.length) out.notes.push(`${tr.name} shrugs off nonmagical ${shrugged.join(" and ")} damage (lycanthropy). If the weapon was magical or silvered, give that damage by hand.`);
+    }
   }
   return out;
 }

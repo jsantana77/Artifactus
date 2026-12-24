@@ -1,4 +1,5 @@
 import { itemMetaHTML, priceOf, priceText, coinsText, coinsCp, COIN_CP, noteHTML, overCap, addOwnItem, ITEMS_MAX, payCoins, powersHTML } from "./npcgear.js";
+import { logHTML, totalsHTML } from "./combatlog.js";
 import { openItemLibrary } from "./itemlib.js";
 import { openActionDialog } from "./actions.js";
 import { openPanoOverlay } from "./panoview.js";
@@ -220,7 +221,7 @@ const mv = new MapView($("#map"), {
   emptyText: EMPTY_MAP,
   onTap: (x, y, mode) => onMapTap(x, y, mode),
   onRoute: (info) => onRoute(info),
-  imgUrl: (e) => (e.img ? `/api/img/${room}/${e.id}?v=${e.img}` : null),
+  imgUrl: (e) => (e.img ? `/api/img/${room}/${e.imgAs || e.id}?v=${e.img}` : null),   // (a cursed character in another form: that form's picture)
 });
 
 // Every roll goes to the DM; the DM decides whether the other players see the feed.
@@ -253,6 +254,29 @@ function mapMsg(text, ms = 4500) {
 
 /* May this player move right now? In combat, on their turn. Out of combat, any time: with Free explore on the move goes straight
    through; with it off, the DM approves it. */
+/* ---------- the combat log: in the Initiative panel, and a line over the map as things happen ---------- */
+let logPick = "", pastFights = null, seenLog = null, tickTimer = null, pastFor = null, pastLoading = false;
+async function loadPastFights() {
+  try { pastFights = (await call(`clogs/${room}`)).list || []; } catch { pastFights = pastFights || []; }
+  if (sheet === "init") renderSheet(true);
+}
+function tickLog() {   // (after each poll: anything new in the log shows briefly over the map)
+  const list = st?.clog || [], last = list.at(-1)?.id || "";
+  if (seenLog === null) { seenLog = last; return; }   // (not what was already there when the page opened)
+  if (last === seenLog) return;
+  const i = list.findIndex((e) => e.id === seenLog), fresh = list.slice(i + 1).filter((e) => e.k === "act" || e.k === "hp" || e.k === "roll" || e.k === "note");
+  seenLog = last;
+  if (!fresh.length) return;
+  if (sheet !== "init") $('[data-sheet="init"]')?.classList.add("hasnew");
+  const t = $("#logTicker");
+  t.innerHTML = logHTML(fresh.slice(-3));
+  t.hidden = false;
+  clearTimeout(tickTimer);
+  tickTimer = setTimeout(() => { t.hidden = true; }, 7000);
+}
+$("#logTicker").addEventListener("click", () => { $("#logTicker").hidden = true; });
+$("#sheetBody").addEventListener("change", (e) => { if (e.target.matches("[data-logpick]")) { logPick = e.target.value; renderSheet(true); } });
+
 function moveState() {
   if (!me) return { ok: false, why: "Log in to move your character." };
   if (!(st.mapOn && st.mapRev)) return { ok: false, why: "" };
@@ -285,6 +309,8 @@ function setMapMode(mode) {
   mapMode = mapMode === mode ? null : mode;
   if (mapMode !== "move") { moveSel = null; stopRoute(); }
   mv.setTapMode(mapMode === "ping" ? "ping" : null);   // a move is traced along the grid, not tapped
+  if (mapMode !== "measure" && mv.measuring) mv.setMeasure(false);
+  if (mapMode === "measure") { mv.setMeasure(true); mapMsg(""); }
   updateMapUI();
 }
 
@@ -366,7 +392,7 @@ function onMapTap(x, y, mode) {
 function updateMapUI() {
   const showMap = !!(st && st.mapOn && st.mapRev);
   $("#mapFloat").hidden = !showMap;
-  if (!showMap) { mapMode = null; moveSel = null; stopRoute(); mv.setTapMode(null); return; }
+  if (!showMap) { mapMode = null; moveSel = null; stopRoute(); mv.setTapMode(null); if (mv.measuring) mv.setMeasure(false); return; }
   const ms = moveState();
   if (mapMode === "move" && !ms.ok) { mapMode = null; moveSel = null; stopRoute(); mv.setTapMode(null); }
   if (mv.route) {   // if the DM moved the token, the route no longer starts where it should
@@ -374,6 +400,7 @@ function updateMapUI() {
     if (!here || here.c !== r0.c || here.r !== r0.r) { mapMode = null; stopRoute(); mv.setTapMode(null); mapMsg("Your token moved, so start your move again."); }
   }
   $("#pingBtn").setAttribute("aria-pressed", mapMode === "ping");
+  $("#measureBtn").setAttribute("aria-pressed", mapMode === "measure");
   const mb = $("#moveBtn");
   mb.hidden = !me;
   mb.disabled = !ms.ok && !pendingMove;
@@ -390,6 +417,7 @@ function updateMapUI() {
 }
 
 $("#pingBtn").onclick = () => { mapMsg(""); setMapMode("ping"); };
+$("#measureBtn").onclick = () => setMapMode("measure");   // (a ruler on your own screen: see common.js)
 $("#moveBtn").onclick = async () => {
   if (pendingMove) {
     pendingMove = null;
@@ -401,6 +429,7 @@ $("#moveBtn").onclick = async () => {
   mapMsg("");
   if (mapMode === "move") { setMapMode(null); return; }
   mapMode = "move";
+  if (mv.measuring) mv.setMeasure(false);   // (one thing at a time on the map)
   mv.setTapMode(null);
   const traced = await startRoute();
   if (traced === null) { mapMode = null; updateMapUI(); return; }
@@ -662,7 +691,7 @@ function renderSheet(force) {
   const pcs = st.ents.filter((e) => e.type === "pc");
   const key = sheet + JSON.stringify(
     sheet === "party" ? [partyAt, pcs.map((e) => [e.id, e.name, e.hp, e.maxHp, e.down]), me]
-    : sheet === "init" ? [st.init, st.ents.map((e) => [e.id, e.name, e.hp, e.maxHp, e.down]), me, initMsg]
+    : sheet === "init" ? [st.init, st.ents.map((e) => [e.id, e.name, e.hp, e.maxHp, e.down]), me, initMsg, (st.clog || []).length, (st.clog || []).at(-1)?.id, logPick, pastFights?.length]
     : sheet === "goals" ? st.objectives || []
     : sheet === "shop" ? [st.shopView || [], me, [...pendingBuys.entries()], me && store?.loaded ? charOf(store.view).coins : null]
     : [st.inv, pcs.map((p) => [p.id, p.name]), me]);
@@ -700,8 +729,18 @@ function renderSheet(force) {
           <p class="msg" role="status">${esc(initMsg || (mine?.init != null ? `Your initiative: ${mine.init}` : ""))}</p>
         </div>`
       : `<div class="initbox">${loginPrompt("send your initiative")}</div>`;
+    if (pastFor !== (st.init?.cid || "") && !pastLoading) { pastFor = st.init?.cid || ""; pastLoading = true; loadPastFights().finally(() => { pastLoading = false; }); }   // (a new fight filed the last one away)
+    const past = logPick !== "" && pastFights?.[Number(logPick)], list = past ? past.entries : st.clog || [];
+    const when = (f) => new Date(f.t0).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
     body.innerHTML = send +
-      (rows ? (I.on ? "" : '<p class="empty">Combat hasn\'t started yet.</p>') + `<ol>${rows}</ol>` : '<p class="empty">No combat right now.</p>');
+      (rows ? (I.on ? "" : '<p class="empty">Combat hasn\'t started yet.</p>') + `<ol>${rows}</ol>` : '<p class="empty">No combat right now.</p>') +
+      `<section class="ilog plog" aria-label="Combat log"><div class="ilogbar"><h3>Combat log</h3>
+        <select data-logpick aria-label="Which fight"><option value="">${I.on ? "This fight" : "Latest fight"}</option>${(pastFights || []).map((f, i) => `<option value="${i}" ${String(i) === logPick ? "selected" : ""}>${esc(when(f))} · ${f.rounds} round${f.rounds === 1 ? "" : "s"}</option>`).join("")}</select></div>
+        <div class="logbody" data-logbody>${logHTML(list, { empty: past ? "Nothing was logged in that fight." : "When a fight starts, every turn, attack and spell shows up here." })}</div>${totalsHTML(list)}</section>`;
+    const lb = body.querySelector("[data-logbody]");
+    if (lb) lb.scrollTop = lb.scrollHeight;
+    $('[data-sheet="init"]')?.classList.remove("hasnew");
+    seenLog = (st.clog || []).at(-1)?.id || "";
   } else if (sheet === "goals") {
     const objs = st.objectives || [];
     const group = (status, label) => {
@@ -1124,6 +1163,7 @@ function useAction(kind, item, extra = {}) {
     slots: sheet?.slots || {}, casterLevel: pc?.level, dc: pc?.spellDC, atk: pc?.spellAtk, spellMod: pc?.spellMod,
     tokens, grid: { on: st.grid?.on, size: st.grid?.size, mapW: st.mapW, mapH: st.mapH }, dm: false,
     send: (body) => call(`act/${room}`, { method: "POST", body: { actor: me, ...body }, ...auth() }),
+    surge: (body) => call(`surge/${room}`, { method: "POST", body, ...auth() }),   // (wild magic: a 2024 sorcerer's own roll)
     onResult: () => { store?.load?.(); poll(); },
     riders: (() => {
       if (kind !== "attack" || !store?.loaded) return null;
@@ -1155,6 +1195,7 @@ async function poll() {
     if (!r.unchanged) {
       const first = !st, stageWas = st?.stage;
       st = r.state; rev = st.rev;
+      tickLog();
       if (stageWas !== st.stage) charUI?.redraw?.();
       if (!first && stageWas !== st.stage) { mapMsg(st.stage === "s0" ? "Your DM moved the campaign back to Session 0." : "Session 1 has started!"); }
       feed = r.feed || null;

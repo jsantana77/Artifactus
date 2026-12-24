@@ -15,6 +15,7 @@ import { CLASS_LIST, SUBCLASSES, classNamed, subclassNamed } from "./subclasses.
 import { esc, uid } from "./common.js";
 import { rand, rollExpr, describe } from "./dice.js";
 import { shrinkPortrait, blobToDataUrl, openCharacterDoc } from "./chardoc.js";
+import { lycOf, lycSheetHTML, lycAttacks, lycSpeed, lycLimits } from "./lycan.js";
 
 /* Character sheet (5th edition layout). Everything is saved through the same SheetStore as the
    spells and notes. Modifiers, saves, skills and spell numbers are worked out from what's typed. */
@@ -153,7 +154,9 @@ const STATUS = { saved: "Saved", saving: "Saving…", error: "Offline, retrying�
    pickItem(onPick): opens the item library to attach an item to a Session 0 request. */
 /* portrait (optional): { load() -> Blob or null, save(blob), remove() }: where the character's picture is kept (the account's
    own page, or the table). name(): the character's name, for the character document. */
-export function mountChar(root, store, { hp = null, onRoll = null, onUse = null, rules = null, equipment = null, stage = null, pickItem = null, portrait = null, name = null } = {}) {
+/* curse (the DM's copy only): { add(), edit(), lift(), setForm(id) } — lycanthropy is the DM's to give, change and lift, and only
+   the DM changes the character's form. Players see the curse, and use its natural attacks, from their sheet. */
+export function mountChar(root, store, { hp = null, onRoll = null, onUse = null, rules = null, equipment = null, stage = null, pickItem = null, portrait = null, name = null, curse = null } = {}) {
   const stageNow = () => (typeof stage === "function" ? stage() : stage) || "";
   const rulesNow = () => (typeof rules === "function" ? rules() : rules) || null;   // the campaign's rules (multiclassing...), if this is in a campaign
   /* Where a piece of homebrew stands with the DM (nothing is shown when approvals are off and it was never sent). */
@@ -167,7 +170,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
     if (st === "changes") return `<p class="hbst chg">Your DM suggests changes${note ? `: ${note}` : "."} Change it and it goes back to them.</p>`;
     return '<p class="hbst wait">Homebrew: waiting for your DM to approve it. Until then it does nothing.</p>';
   };
-  const open = new Set(["s0", "basics", "combat", "abilities"]);
+  const open = new Set(["s0", "basics", "combat", "abilities", "lyc"]);
   const openItems = new Set();   // equipment whose description is showing
   let hpMsg = "", eqMsg = "", s0Msg = "";
   let s0Draft = { kind: "item", text: "", item: null };   // a Session 0 request being written
@@ -438,7 +441,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
       const a = gearAttack(c, g);
       const own = g.from ? `<label class="check"><input type="checkbox" data-gprof ${g.prof !== false ? "checked" : ""}> Proficient</label>
         <select data-gabil aria-label="Attack ability"><option value="">Ability: automatic (${a.abil.toUpperCase()})</option>${ABK.map((k) => `<option value="${k}" ${g.abil === k ? "selected" : ""}>${ABIL_NAMES[k]}</option>`).join("")}</select>` : "";
-      const live = hbActive(g) ? "" : " disabled";   // (homebrew waiting for the DM can't be used yet)
+      const live = hbActive(g) && lycLimits(c).gear ? "" : " disabled";   // (homebrew waiting for the DM can't be used yet; nor a weapon in wolf form)
       return `<div class="gearrow" data-gid="${g.id}">${head}${hbLine(g, gearNeedsOk(g))}
         <div class="gnums"><b>${esc(a.bonusText)}</b> to hit · <b>${esc(a.shown)}</b>${a.vers ? ` <small>(${esc(a.vers)})</small>` : ""}${a.mastery ? ` <small title="${esc(MASTERY[a.mastery][1])}">· ${MASTERY[a.mastery][0]}</small>` : ""}${own ? `<div class="gown">${own}</div>` : ""}
           ${riderBox(c, g)}
@@ -447,7 +450,8 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
           ${onUse ? `<button class="rollbtn use" type="button" data-act="guse" title="Choose who to attack, and the dice roll themselves"${live}>On a target…</button>` : ""}
           ${g.from ? "" : '<button class="btn small ghost" type="button" data-act="gedit">Edit</button>'}</div></div>`;
     }).join("");
-    const weaponsAll = `<div class="gearlist">${gearRows || '<p class="hint">No weapons, armor, shields or foci yet.</p>'}</div>
+    const limNow = lycLimits(c);
+    const weaponsAll = `${limNow.gear ? "" : `<p class="lycwarn">In ${esc(limNow.form.toLowerCase())} form you can't use weapons. Your natural attacks are under Lycanthropy.</p>`}<div class="gearlist">${gearRows || '<p class="hint">No weapons, armor, shields or foci yet.</p>'}</div>
       ${(c.gear || []).length < 30 ? '<button class="btn small primary" type="button" data-act="gadd">Add a weapon, armor, shield or focus…</button>' : ""}
       <h4 class="gh">Other attacks <small>(typed by hand: unarmed strikes, spells, anything else)</small></h4>${attacks}`;
 
@@ -536,6 +540,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
       ${rollbarHTML()}
       ${s0box}
       ${section("basics", "Basics", basics)}
+      ${lycOf(c) || curse ? section("lyc", lycOf(c) ? `Lycanthropy · ${esc((lycOf(c).forms.find((f) => f.id === lycOf(c).form) || lycOf(c).forms[0]).name)}${lycOf(c).form === "h" ? "" : " form"}` : "Curses", lycSheetHTML(c, effAbilities(c), { dm: !!curse, onUse: !!onUse })) : ""}
       ${rv ? section("race", "Racial traits", raceBox(c, rv)) : ""}
       ${classBox(c)}
       ${subBox(c)}
@@ -559,15 +564,15 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
     const sxNow = subclassEffects(c), ftNow = featTotals(c), cxNow = classEffects(c);
     root.querySelectorAll("[data-spb]").forEach((el) => {
       const base = parseInt(String(c.combat.speed || "").match(/\d+/)?.[0] || "", 10);
-      const add = ftNow.speed + cxNow.speed, from = [...cxNow.speedFrom, ...ftNow.speedFrom];
-      el.innerHTML = add ? `+${add} ft ${esc(from.join(", "))}${Number.isFinite(base) ? ` <b>= ${base + add} ft</b>` : ""}` : "";
+      const add = ftNow.speed + cxNow.speed, from = [...cxNow.speedFrom, ...ftNow.speedFrom], ls = lycSpeed(c);
+      el.innerHTML = ls ? `${esc(lycLimits(c).form)} form: <b>${esc(ls)}</b>` : add ? `+${add} ft ${esc(from.join(", "))}${Number.isFinite(base) ? ` <b>= ${base + add} ft</b>` : ""}` : "";
     });
     const acNow = acOf(c);
     root.querySelectorAll("[data-acnum]").forEach((el) => { el.textContent = acNow.ac; });
     root.querySelectorAll("[data-acwork]").forEach((el) => { el.textContent = acNow.computed; });
     root.querySelectorAll("[data-acparts]").forEach((el) => { el.innerHTML = `${esc(acNow.parts.join(" "))}${acNow.notes.length ? `<br>${esc(acNow.notes.join(" "))}` : ""}`; });
     root.querySelectorAll("[data-acb]").forEach((el) => {
-      el.innerHTML = [gfx.ac ? `+${gfx.ac} ${esc(gfx.acFrom)} <b>= ${(Number(c.combat.ac) || 0) + gfx.ac}</b>` : "",
+      el.innerHTML = [gfx.ac || acNow.lyc?.ac ? `${gfx.ac ? `+${gfx.ac} ${esc(gfx.acFrom)} ` : ""}${acNow.lyc?.ac ? `+${acNow.lyc.ac} ${esc(acNow.lyc.from)} ` : ""}<b>= ${acNow.typed}</b>` : "",
         sxNow.unarmored ? `Without armor: <b>${13 + mod(eff.dex)}</b> (Draconic Resilience)` : "",
         cxNow.unarmored ? `Without armor: <b>${10 + mod(eff.dex) + mod(eff[cxNow.unarmored])}</b> (Unarmored Defense)` : ""].filter(Boolean).join("<br>");
     });
@@ -773,6 +778,29 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
   /* ----- weapons from the gear list ----- */
   const critMin = () => subclassEffects(charOf(store.view)).critMin;   // 20, or 19 or 18 for a Champion
   const gearAtkFor = (gid) => { const c = charOf(store.view), g = (c.gear || []).find((x) => x.id === gid && x.kind === "weapon"); return g ? gearAttack(c, g) : null; };
+  /* lycanthropy's natural attacks: rolled like a weapon's (a critical hit doubles the total), or used on a target from the map */
+  function lycAct(act, lid) {
+    const c = charOf(store.view), a = lycAttacks(c, effAbilities(c), c.info.level).find((x) => x.id === lid);
+    if (!a) return;
+    if (!a.usable) { tell(`${a.name}: only in ${a.forms} form.`); return; }
+    if (act === "luse") { onUse?.({ id: a.id, name: a.name, bonus: a.bonusText, damage: a.damage }); return; }
+    if (act === "latk") {
+      const r = d20(a.bonus, how);
+      how = "normal";
+      lastAtk = { id: lid, nat: r.nat };
+      announce({ label: `${a.name}${tagFor()}`, total: r.total, detail: `${r.detail}${r.nat >= critMin() && r.nat < 20 ? ` · critical hit on ${r.nat}` : ""}${a.save ? ` · on a hit: DC ${a.save.dc} ${a.save.ability.toUpperCase()} save` : ""}`, nat: r.nat, crit: r.nat >= critMin(), kind: "attack" });
+      return;
+    }
+    const crit = lastAtk && lastAtk.id === lid && lastAtk.nat >= critMin();
+    let total = 0;
+    const bits = [];
+    try {
+      for (const p of a.parts) { const res = rollExpr(p.dice); total += crit ? res.total * 2 : res.total; bits.push(`${crit ? `(${describe(res)}) × 2` : describe(res)} ${p.type}`); }
+    } catch (err) { tell(err.message); return; }
+    lastAtk = null;
+    announce({ label: `${a.name} damage${crit ? " (critical)" : ""}`, total, detail: bits.join(" + "), nat: null, kind: "damage" });
+  }
+
   function gearAct(act, gid) {
     const doc = root.ownerDocument;
     if (act === "gadd" || act === "gedit") {
@@ -984,6 +1012,11 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
       return;
     }
     if (act === "gatk" || act === "gdmg" || act === "guse" || act === "gedit" || act === "gadd") { gearAct(act, b.closest("[data-gid]")?.dataset.gid); return; }
+    if (act === "latk" || act === "ldmg" || act === "luse") { lycAct(act, b.closest("[data-lid]")?.dataset.lid); return; }
+    if (act === "lycadd") { curse?.add(); return; }
+    if (act === "lycedit") { curse?.edit(); return; }
+    if (act === "lycoff") { curse?.lift(); return; }
+    if (act === "lycform") { curse?.setForm(b.dataset.f); return; }
     if (act === "rollatk" || act === "rolldmg") { (act === "rollatk" ? rollAttack : rollDamage)(b.closest("[data-id]").dataset.id); return; }
     if (act === "useatk") { const a = charOf(store.view).attacks.find((x) => x.id === b.closest("[data-id]").dataset.id); if (a) onUse(a); return; }
     if (act === "deathroll") { rollDeathSave(); return; }

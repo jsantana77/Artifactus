@@ -28,11 +28,16 @@ import { mountCampaign } from "./campaign-ui.js";
 import { mountCreatures } from "./creatures.js";
 import { mountCombatPanel, pcCardHTML, pcStats, partyGlanceHTML, bindOpenState } from "./combat.js";
 import { refreshRollBars } from "./creaturerolls.js";
-import { openActionDialog, resultHTML, ord as ordinal } from "./actions.js";
+import { openActionDialog, resultHTML, surgeHTML, ord as ordinal } from "./actions.js";
 import { merge3, applyInPlace, clone, deepEq } from "./merge.js";
 import { openPanoOverlay } from "./panoview.js";
 import { mountLocations } from "./locations.js";
 import { mountDmNotes } from "./dmnotes.js";
+import { logHTML, totalsHTML, LOG_MAX } from "./combatlog.js";
+import { lycOf } from "./lycan.js";
+import { openCurseEditor } from "./lycanui.js";
+import { tablesOf } from "./surge.js";
+import { openSurgeTables } from "./surgeui.js";
 
 const popDocs = new Set();   // the pages of any pop-out windows (the map, the combat window) that are open
 // Looks in this page first, then in the pop-out windows, so every control keeps working wherever it is.
@@ -131,8 +136,9 @@ const mv = new MapView($("#stage"), {
   onDraftChange() { updateShapeButtons(); },
   imgUrl(e) {
     if (!e.img) return null;
-    const l = localImgs.get(e.id);
-    return l && l.rev === e.img ? l.url : `/api/img/${room}/${e.id}?v=${e.img}`;
+    const key = e.imgAs || e.id;   // (a cursed character in another form shows that form's picture)
+    const l = localImgs.get(key);
+    return l && l.rev === e.img ? l.url : `/api/img/${room}/${key}?v=${e.img}`;
   },
 });
 
@@ -207,7 +213,7 @@ function renderRemote() {
   renderSide();
   announceNoticed();
   if (tab === "inv") renderInv();
-  if (tab === "party") { renderParty(); renderGlance(); }
+  if (partyShown()) { renderParty(); renderGlance(); }
   if (tab === "obj") renderObjectives();
   if (tab === "loc") locs?.render();
 }
@@ -279,7 +285,7 @@ function changed() {
   renderMap();
   renderSide();
   if (tab === "inv") renderInv();
-  if (tab === "party") { renderParty(); renderGlance(); }
+  if (partyShown()) { renderParty(); renderGlance(); }
   if (tab === "obj") renderObjectives();
   scheduleSave();
 }
@@ -300,7 +306,7 @@ function toast(msg) {
 /* ---------- dialogs ---------- */
 const dlg = $("#dlg");
 function openDlg(html, onSubmit, onMount) {
-  if (popCtl || combatCtl || modCtl.dice || modCtl.tokens) window.focus();   // dialogs open on the main screen, so bring that window forward
+  if (popCtl || combatCtl || modCtl.dice || modCtl.tokens || partyCtl) window.focus();   // dialogs open on the main screen, so bring that window forward
   dlg.innerHTML = html;
   const f = dlg.querySelector("form");
   f.addEventListener("submit", (e) => {
@@ -543,12 +549,15 @@ function setTab(t) {
   for (const [k, [btn, pane]] of Object.entries(TABS)) {
     $("#" + btn).setAttribute("aria-selected", k === t);
     if (k === "map" && popCtl) continue;   // (the map is in its own window, where it always shows)
+    if (k === "party" && partyCtl) continue;   // (so is the party, when it's on another screen)
     $("#" + pane).hidden = k !== t;
   }
   if (popCtl) paneMap.hidden = false;
+  if (partyCtl) paneParty.hidden = false;
+  $("#partyHolder").hidden = !(partyCtl && t === "party");
   relayout();   // with the map on another screen, this tab is the table: the panel's cards across the whole width
   if (t === "inv") renderInv();
-  if (t === "party") { renderParty(); renderGlance(); pullSheets(); }
+  if (t === "party" && !partyCtl) { renderParty(); renderGlance(); pullSheets(); }
   if (t === "obj") renderObjectives();
   if (t === "camp") ensureCampaign();
   if (t === "notes") ensureDmNotes();
@@ -598,6 +607,7 @@ async function popOutMap() {
     popCtl = ctl;
     mapPopDoc = ctl.doc;
     popDocs.add(mapPopDoc);
+    mapPopDoc.addEventListener("keydown", onMapKey);   // (M, R, Delete and Esc work on the map's own screen too)
     mv.watchSize(ctl.win);
     mapPop.busy("Show map window");
     setTab(tab);
@@ -619,7 +629,7 @@ function onPopClosed() {
 /* Any of the DM's screens as a tab in this browser: each tab is a DM page of its own, so they all stay live. */
 const TAB_PAGES = {
   map: ["?view=map", "The map"], combat: ["?view=combat", "Combat screen"], dice: ["?view=dice", "Dice & roll feed"], tokens: ["?view=tokens", "Tokens"],
-  party: ["?view=full&tab=party", "Party sheets"], inv: ["?view=full&tab=inv", "Inventory"], crea: ["?view=full&tab=crea", "NPCs & Enemies"],
+  party: ["?view=party", "Party sheets"], inv: ["?view=full&tab=inv", "Inventory"], crea: ["?view=full&tab=crea", "NPCs & Enemies"],
   camp: ["?view=full&tab=camp", "Campaign"], table: ["?view=table", "Table (no map)"], full: ["?view=full", "Everything"],
 };
 function tabOpen(k) {
@@ -721,7 +731,7 @@ function enterCombatView() {
 }
 
 /* ---------- what this screen shows ---------- */
-const VIEWS = ["full", "table", "combat", "map", "dice", "tokens"];
+const VIEWS = ["full", "table", "combat", "map", "dice", "tokens", "party"];
 const VIEW = (() => { const v = new URLSearchParams(location.search).get("view") || localStorage.getItem("dmView") || "full"; return VIEWS.includes(v) ? v : "full"; })();
 document.body.dataset.view = VIEW;
 $("#viewSel").value = VIEW;
@@ -784,7 +794,52 @@ function applyHp(id, delta) {
   if (!e) return;
   const base = e.hp ?? e.maxHp ?? 0;
   e.hp = delta < 0 ? Math.max(0, base + delta) : e.maxHp != null ? Math.min(e.maxHp, base + delta) : base + delta;
+  logHp(e, delta);
   changed();
+}
+
+/* ---------- the combat log (combatlog.js): turns and hit points changed by hand, from here; attacks, spells and attack rolls
+   are added by the server as they happen. When a fight starts, the last one is filed away (Past fights). ---------- */
+function logPush(entry) {
+  const I = state.init;
+  if (!I?.on) return;
+  state.clog = [...(Array.isArray(state.clog) ? state.clog : []), { id: uid(), cid: I.cid || "", t: Date.now(), r: I.round || 1, turn: I.turnId || "", ...entry }].slice(-LOG_MAX);
+}
+function logHp(e, delta) { if (delta && e.type !== "object") logPush({ k: "hp", id: e.id, n: e.name, d: Math.round(delta) }); }
+const logTurn = () => { const e = ent(state.init.turnId); if (e) logPush({ k: "turn", who: e.name }); };
+function fileLastFight() {   // (a new fight is starting: the log so far goes into Past fights)
+  const old = Array.isArray(state.clog) ? state.clog : [];
+  if (!old.length) return;
+  call(`clogs/${room}`, { method: "POST", body: { cid: old[old.length - 1].cid || old[0].cid || uid(), entries: old }, pin })
+    .then(() => { pastFights = null; }).catch(() => toast("The last fight's log couldn't be filed in Past fights."));
+}
+let pastFights = null, logShown = "", logKey = "";
+async function loadPastFights() {
+  try { pastFights = (await call(`clogs/${room}`, { pin })).list || []; } catch { pastFights = pastFights || []; }
+  const sel = $("#logPick");
+  if (!sel) return;
+  const when = (f) => new Date(f.t0).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  sel.innerHTML = `<option value="">This fight</option>${pastFights.map((f, i) => `<option value="${i}">${esc(when(f))} · ${f.rounds} round${f.rounds === 1 ? "" : "s"}</option>`).join("")}`;
+  sel.value = logShown;
+}
+function renderLog(force = false) {
+  const box = $("#logBody");
+  if (!box || !state) return;
+  const past = logShown !== "" && pastFights?.[Number(logShown)];
+  const list = past ? past.entries : state.clog || [];
+  const key = `${logShown}|${list.length}|${list[list.length - 1]?.id || ""}`;
+  if (!force && key === logKey) return;
+  logKey = key;
+  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  box.innerHTML = logHTML(list, { empty: past ? "Nothing was logged in that fight." : state.init.on ? "Nothing has happened in this fight yet." : "When a fight starts, every turn, attack and spell shows up here, for you and the players." });
+  $("#logTotals").innerHTML = totalsHTML(list);
+  $("#logCount").textContent = past ? "(a past fight)" : list.filter((e) => e.k === "act" || e.k === "roll" || e.k === "hp" || e.k === "note").length ? `${list.filter((e) => e.k === "act" || e.k === "roll" || e.k === "hp" || e.k === "note").length} events` : "";
+  if (atEnd || force) box.scrollTop = box.scrollHeight;
+}
+{
+  const sel = document.getElementById("logPick");   // (listeners on the element itself: it travels with the initiative card to a window)
+  sel.addEventListener("change", () => { logShown = sel.value; renderLog(true); });
+  for (const ev of ["focus", "pointerdown"]) sel.addEventListener(ev, () => { if (!pastFights) loadPastFights(); });
 }
 
 splitPop($("#popInit"), { what: "the initiative tracker", labels: { window: "2nd screen", tab: "New tab" },
@@ -796,6 +851,42 @@ initHolder.addEventListener("click", (e) => {
   else if (b?.dataset.act === "show") combatCtl?.focus();
   else if (b?.dataset.act === "back") bringBack("init");
 });
+
+/* ---------- the party's character sheets on a second screen ----------
+   The whole Party tab moves into a window of its own (so each sheet has the screen's full height), or opens as a tab
+   (dm.html?view=party). While it's away, the Party tab here says where it went. */
+let partyCtl = null, partyBusy = false;
+const paneParty = document.getElementById("paneParty");
+const partyShown = () => tab === "party" || !!partyCtl;
+async function popParty() {
+  if (partyCtl) { partyCtl.focus(); return; }
+  if (partyBusy || (VIEW !== "full" && VIEW !== "table")) return;
+  partyBusy = true;
+  try {
+    paneParty.hidden = false;
+    const ctl = await openPopout({ el: paneParty, name: `dmtable-party-${room}`, title: `Party · ${room}`, width: 1500, height: 950, onClose: onPartyClosed });
+    if (!ctl) { setTab(tab); toast("The party window didn't open. Allow pop-ups for this site, then try again."); return; }
+    partyCtl = ctl;
+    popDocs.add(ctl.doc);
+    paneParty.classList.add("popped");
+    $("#popParty").hidden = true;
+    setTab(tab);
+    renderParty(); renderGlance(); pullSheets();
+    toast("The party's sheets are open in their own window. Drag it to your other screen.");
+  } finally { partyBusy = false; }
+}
+function onPartyClosed() {
+  if (partyCtl) popDocs.delete(partyCtl.doc);
+  partyCtl = null;
+  paneParty.classList.remove("popped");
+  $("#popParty").hidden = VIEW === "party";
+  setTab(tab);
+}
+splitPop($("#popParty"), { what: "the party's sheets", labels: { window: "2nd screen", tab: "New tab" },
+  titles: { window: "Open the party's character sheets in their own window, for a second screen", tab: "Open the party's character sheets as a tab in this browser" },
+  onWindow: popParty, onTab: () => tabOpen("party"), more: moreTabs("party") });
+$("#partyShow").addEventListener("click", () => partyCtl?.focus());
+$("#partyBack").addEventListener("click", () => partyCtl?.close());
 
 /* ---------- the dice and the roll feed, and the token list, on a second screen ----------
    Like the combat window: the cards themselves move into the window, so they keep working exactly as before, and a one-line
@@ -841,7 +932,7 @@ async function popModule(k) {
     modCtl[k] = ctl;
     popDocs.add(ctl.doc);
     relayout();
-    if (k === "tokens") { renderTokens(); ctl.win.addEventListener("resize", () => renderTokens()); }   // (it has room for hit points and armor class there)
+    if (k === "tokens") { renderTokens(); ctl.win.addEventListener("resize", () => renderTokens()); ctl.doc.addEventListener("keydown", onMapKey); }   // (it has room for hit points and armor class there; Delete works there too)
     toast(`${m.title}: open in their own window. Drag it to your other screen.`);
   } finally { modBusy[k] = false; }
 }
@@ -1090,7 +1181,7 @@ function addPlannedTokens({ name, type = "enemy", count = 1, hp = null, maxHp = 
 
 /* A short note while several tokens are selected. */
 function groupNote() {
-  if (selGroup.size > 1) toast(`${selGroup.size} tokens selected: drag any of them to move them all. R turns them, Esc clears.`);
+  if (selGroup.size > 1) toast(`${selGroup.size} tokens selected: drag any of them to move them all. R turns them, Delete deletes them, Esc clears.`);
 }
 function select(id) {
   selId = id;
@@ -1109,6 +1200,7 @@ function editToken(id) {
       <h2>Edit token</h2>
       ${e.cid || e.type === "npc" || e.type === "enemy" ? `<p style="margin:0 0 .6rem;display:flex;gap:.4rem;flex-wrap:wrap">${e.cid ? '<button type="button" class="btn small" data-stats>View its stat block</button>' : ""}${e.type === "npc" || e.type === "enemy" ? `<button type="button" class="btn small" data-items title="What it carries: weapons and gear it uses, loot, or a merchant's wares">Items${(state.inv[e.id] || []).length ? ` (${state.inv[e.id].length})` : ""}…</button>` : ""}</p>` : ""}
       ${e.type === "pc" ? '<p style="margin:0 0 .6rem"><button type="button" class="btn small" data-pcsheet>View their stats, abilities and spells</button></p>' : ""}
+      ${e.type !== "object" ? '<p style="margin:0 0 .6rem"><button type="button" class="btn small" data-surgego title="Roll on a wild magic table for them: the app carries out what it can">Wild magic surge…</button></p>' : ""}
       <div class="field"><label for="f_name">Name</label><input id="f_name" name="name" type="text" value="${esc(e.name)}" maxlength="40" required></div>
       <div class="field"><label for="f_type">Type</label><select id="f_type" name="type">
         ${Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${e.type === k ? "selected" : ""}>${v.label}</option>`).join("")}</select></div>
@@ -1211,6 +1303,7 @@ function editToken(id) {
       root.querySelector("[data-stats]")?.addEventListener("click", () => { dlg.close(); showStats(e.cid, e.name, e.id); });
       root.querySelector("[data-items]")?.addEventListener("click", () => { dlg.close(); openInvFor(e.id); });
       root.querySelector("[data-pcsheet]")?.addEventListener("click", () => { dlg.close(); showPcCard(e.id); });
+      root.querySelector("[data-surgego]")?.addEventListener("click", () => { dlg.close(); surgeDialog(e); });
       // Show the size box for people, or the picture / size / turn boxes for objects.
       const sync = () => {
         const obj = root.querySelector("#f_type").value === "object";
@@ -1264,6 +1357,7 @@ async function uploadTokenImage(e, file) {
     await call(`img/${room}/${e.id}`, { method: "PUT", body: blob, pin });
     const rev = Date.now();
     localImgs.set(e.id, { rev, url: URL.createObjectURL(blob) });
+    if (e.lyc0) { e.lyc0.img = rev; if (e.imgAs) { toast(`Saved as ${e.name}'s own picture: it shows when they're back in their own form.`); changed(); return; } }   // (in another form: their own picture for later)
     e.img = rev;
     changed();
   } catch (err) {
@@ -1273,6 +1367,7 @@ async function uploadTokenImage(e, file) {
 }
 
 function removeTokenImage(e) {
+  if (e.lyc0) { e.lyc0.img = null; if (e.imgAs) return; }
   e.img = null;
   localImgs.delete(e.id);
   call(`img/${room}/${e.id}`, { method: "DELETE", pin }).catch(() => {});
@@ -1286,7 +1381,7 @@ function returnItemsToStash(id, dest = "") {
   if (state.shops) state.shops = state.shops.filter((x) => x !== id);
 }
 
-function deleteToken(id) {
+function deleteToken(id, quiet = false) {
   const gone = ent(id);
   if (gone?.img) removeTokenImage(gone);
   if (gone?.locked) call(`logins/${room}/${id}`, { method: "DELETE", pin }).catch(() => {});
@@ -1295,7 +1390,24 @@ function deleteToken(id) {
   state.ents = state.ents.filter((e) => e.id !== id);
   removeFromInit(id, false);
   if (selId === id) selId = null;
+  selGroup.delete(id);
+  if (!quiet) changed();
+}
+/* The Delete (or Backspace) key: the selected token, or every token in a selected group. Player characters stay (their login and
+   place in the campaign go with their token, so that's done from their Edit on purpose). Asks first, on the screen you're on. */
+function deleteSelected(win = window) {
+  const list = (selGroup.size > 1 ? [...selGroup] : selId ? [selId] : []).map(ent).filter(Boolean);
+  if (!list.length) return false;
+  const pcs = list.filter((e) => e.type === "pc"), del = list.filter((e) => e.type !== "pc");
+  if (!del.length) { toast(`Player characters aren't deleted with the Delete key: use Edit › Delete on ${pcs.map((e) => e.name).join(", ")}.`); return true; }
+  const names = del.map((e) => e.name), what = names.length <= 4 ? names.join(", ") : `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
+  if (!win.confirm(`Delete ${what}?${pcs.length ? `\n\n${pcs.map((e) => e.name).join(", ")} stay${pcs.length === 1 ? "s" : ""}: player characters are deleted from their Edit.` : ""}`)) return true;
+  for (const e of del) deleteToken(e.id, true);
+  selGroup = new Set();
+  selId = pcs[0]?.id || null;
   changed();
+  toast(`Deleted ${del.length === 1 ? del[0].name : `${del.length} tokens`}.`);
+  return true;
 }
 
 function hpDialog(id) {
@@ -1327,6 +1439,7 @@ function hpDialog(id) {
       } else if (amt) {
         const base = e.hp ?? e.maxHp ?? 0;
         e.hp = act === "dmg" ? Math.max(0, base - amt) : e.maxHp != null ? Math.min(e.maxHp, base + amt) : base + amt;
+        logHp(e, act === "dmg" ? -amt : amt);
       }
       dlg.close();
       changed();
@@ -1356,6 +1469,7 @@ function renderInit() {
   const cur = I.on ? byId.get(I.turnId) : null, strip = initHolder.querySelector("[data-turn]");
   strip.innerHTML = I.on ? `Round ${I.round}${cur ? ` · ${esc(cur.name)}'s turn` : ""} <small>${esc(I.list.map((it) => byId.get(it.id)?.name).filter(Boolean).join(" · "))}</small>` : "Combat hasn't started.";
   initHolder.querySelector('[data-act="next"]').hidden = !I.on;
+  renderLog();
 }
 
 $("#initList").addEventListener("click", (e) => {
@@ -1408,11 +1522,16 @@ $("#rollBtn").onclick = () => {
 $("#addAllBtn").onclick = () => { state.ents.filter((e) => e.type !== "object").forEach((e) => addToInit(e.id)); changed(); };
 $("#startBtn").onclick = () => {
   const I = state.init;
-  if (I.on) { I.on = false; I.turnId = null; }
+  if (I.on) { logPush({ k: "end" }); I.on = false; I.turnId = null; }
   else {
     if (!I.list.length) { toast("Add some tokens to initiative first."); return; }
     sortInit();
-    I.on = true; I.round = 1; I.turnId = I.list[0].id; state.reacted = {}; state.oa = [];
+    fileLastFight();
+    state.clog = [];
+    I.on = true; I.round = 1; I.turnId = I.list[0].id; I.cid = uid(); state.reacted = {}; state.oa = [];
+    logPush({ k: "start" });
+    logTurn();
+    logShown = "";
   }
   changed();
 };
@@ -1430,6 +1549,7 @@ function step(dir) {
   }
   I.turnId = I.list[idx].id;
   if (state.reacted) delete state.reacted[I.turnId];   // (a creature's reaction comes back at the start of its turn)
+  if (dir > 0) logTurn();
   changed();
 }
 $("#nextBtn").onclick = () => step(1);
@@ -1472,6 +1592,7 @@ function renderTokens() {
       <button class="btn small ghost" data-act="init" aria-pressed="${inInit}">Init</button>
       ${e.cid ? '<button class="btn small ghost" data-act="stats" title="Show its stat block">Stats</button>' : ""}
       ${e.type === "pc" ? '<button class="btn small ghost" data-act="sheet" title="Show this character\'s stats, abilities and spells">Sheet</button>' : ""}
+      ${e.type === "pc" && e.lycForms ? `<button class="btn small ${e.lform ? "primary" : "ghost"}" data-act="lform" title="Change their form (lycanthropy)">${esc(e.lform || "Own form")}</button>` : ""}
       <button class="btn small ghost" data-act="edit">Edit</button>
       </span>
     </li>`;
@@ -1488,24 +1609,40 @@ function turnToken(e, dir, quiet) {
   e.rot = ((((Math.round(Number(e.rot)) || 0) + dir * step) % 360) + 360) % 360;
   if (!quiet) changed();
 }
-document.addEventListener("keydown", (ev) => {
+/* Map keys (here, and in the map's or the tokens' own window): M measures, R turns, Delete deletes, Esc clears. */
+function onMapKey(ev) {
   if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
-  if (ev.target.closest?.("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open]")) return;
+  const doc = ev.target?.ownerDocument || document;
+  if (ev.target.closest?.("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open]") || doc.querySelector("dialog[open]")) return;
+  if ((ev.key === "Delete" || ev.key === "Backspace") && (doc !== document || tab === "map")) {   // (only where the map or the tokens are in view)
+    if (deleteSelected(doc.defaultView || window)) ev.preventDefault();
+    return;
+  }
+  if (ev.key === "Escape" && mv.measuring) { setMeasure(false); return; }
   if (ev.key === "Escape" && (selGroup.size || mv.boxMode)) { selGroup = new Set(); if (mv.boxMode) setBoxMode(false); renderMap(); renderTokens(); return; }
+  if (ev.key === "m" || ev.key === "M") { ev.preventDefault(); setMeasure(!mv.measuring); return; }
   if (ev.key !== "r" && ev.key !== "R") return;
   const list = selGroup.size > 1 ? [...selGroup].map(ent).filter(Boolean) : [selId ? ent(selId) : null].filter(Boolean);
   if (!list.length) return;
   ev.preventDefault();
   for (const e of list) turnToken(e, ev.shiftKey ? -1 : 1, true);
   changed();
-});
+}
+document.addEventListener("keydown", onMapKey);
 /* Select area: on a tablet, where there's no Shift key, a drag on the map draws a selection box. */
 function setBoxMode(on) {
   mv.boxMode = on;
   $("#boxSel").setAttribute("aria-pressed", String(on));
   $("#stage").classList.toggle("boxing", on);
 }
-$("#boxSel").addEventListener("click", () => { setBoxMode(!mv.boxMode); if (mv.boxMode) toast("Drag on the map to select tokens. Tap the button again (or Esc) to stop."); });
+$("#boxSel").addEventListener("click", () => { if (mv.measuring) setMeasure(false); setBoxMode(!mv.boxMode); if (mv.boxMode) toast("Drag on the map to select tokens. Tap the button again (or Esc) to stop."); });
+/* Measure: a ruler on the map (common.js), on this screen only. */
+function setMeasure(on) {
+  if (on && mv.boxMode) setBoxMode(false);
+  mv.setMeasure(on);
+  $("#measureBtn").setAttribute("aria-pressed", String(!!on));
+}
+$("#measureBtn").addEventListener("click", () => setMeasure(!mv.measuring));
 $("#tokList").addEventListener("click", (ev) => {
   const b = ev.target.closest("[data-act]");
   const row = ev.target.closest(".trow");
@@ -1524,6 +1661,7 @@ $("#tokList").addEventListener("click", (ev) => {
     case "stats": showStats(e.cid, e.name, e.id); break;
     case "reveal": e.hidden = false; delete e.noticed; changed(); break;
     case "sheet": showPcCard(id); break;
+    case "lform": formDialog(e); break;
     case "edit": editToken(id); break;
     case "hp": hpDialog(id); break;
   }
@@ -2026,6 +2164,94 @@ function armDrag(e, itemEl) {
 /* ---------- party: spell slots, spells, player notes ---------- */
 const sheets = new Map();   // character id -> { store, el }
 
+/* ---------- lycanthropy (lycan.js): the curse is on the character's sheet; only the DM gives it, changes it, lifts it, and changes
+   the character's form. Their token follows the form: its picture (uploaded for each form, kept as img/CODE/<id><form>) and its
+   size. The token remembers its own look (lyc0) while it's in another form, and shows which form it's in (lform). ---------- */
+const curseStores = new Map();   // sheets loaded just to change a form, for characters not on the Party tab yet
+async function sheetStoreFor(pid) {
+  const o = sheets.get(pid);
+  if (o?.store?.loaded) return o.store;
+  let st = curseStores.get(pid);
+  if (!st) { st = new SheetStore(room, pid, { pin }); curseStores.set(pid, st); }
+  await st.load();
+  return st;
+}
+function tokenForm(e, L, fid) {
+  if (!e) return;
+  const f = L ? L.forms.find((x) => x.id === fid) : null;
+  if (!f || f.id === "h") {   // back to their own form (or the curse is gone)
+    if (e.lyc0) { e.img = e.lyc0.img; e.size = e.lyc0.size; }
+    delete e.lyc0; delete e.imgAs; delete e.lform;
+  } else {
+    if (!e.lyc0) e.lyc0 = { img: e.img ?? null, size: e.size || 1 };
+    e.lform = f.name;
+    if (f.img) { e.imgAs = `${e.id}${f.id}`; e.img = f.img; } else { delete e.imgAs; e.img = e.lyc0.img; }
+    e.size = f.size || e.lyc0.size;
+  }
+  if (L) e.lycForms = L.forms.map((x) => [x.id, x.name]); else delete e.lycForms;
+}
+async function setCurseForm(pid, fid) {
+  const store = await sheetStoreFor(pid), L = lycOf(charOf(store.view)), e = ent(pid);
+  if (!L) return;
+  const f = L.forms.find((x) => x.id === fid);
+  if (!f || L.form === fid) return;
+  store.mutate((d) => { const c = charOf(d); if (c.lyc) c.lyc.form = fid; });
+  tokenForm(e, L, fid);
+  if (e) logPush({ k: "note", id: e.id, who: e.name, text: f.id === "h" ? "changes back to their own form" : `changes into ${f.name.toLowerCase()} form` });
+  changed();
+  toast(`${e?.name || "They"}: ${f.id === "h" ? "back in their own form" : `${f.name} form`}.`);
+}
+function curseApi(pid, docOf) {
+  const edit = async () => {
+    const store = await sheetStoreFor(pid), cur = lycOf(charOf(store.view));
+    openCurseEditor({
+      doc: docOf(), who: ent(pid)?.name || "", value: cur,
+      creatures: () => ensureCreatures().list(),
+      picUrl: (fid, rev) => { const l = localImgs.get(`${pid}${fid}`); return l && l.rev === rev ? l.url : `/api/img/${room}/${pid}${fid}?v=${rev}`; },
+      async uploadPic(fid, file) {
+        const blob = await squareImage(file);
+        await call(`img/${room}/${pid}${fid}`, { method: "PUT", body: blob, pin });
+        const rev = Date.now();
+        localImgs.set(`${pid}${fid}`, { rev, url: URL.createObjectURL(blob) });
+        return rev;
+      },
+      removePic: (fid) => { localImgs.delete(`${pid}${fid}`); call(`img/${room}/${pid}${fid}`, { method: "DELETE", pin }).catch(() => {}); },
+      onSave(L) {
+        if (cur) L.form = L.forms.some((f) => f.id === cur.form) ? cur.form : "h";
+        store.mutate((d) => { charOf(d).lyc = L; }, { key: "c:lyc", delay: 100 });
+        const e = ent(pid);
+        tokenForm(e, L, L.form);   // (the token takes the form's new picture and size)
+        if (e && !cur) logPush({ k: "note", id: e.id, who: e.name, text: `is cursed with ${L.name.toLowerCase()}` });
+        changed();
+        toast(cur ? "Curse saved." : `${e?.name || "They"} now ${e ? "carries" : "carry"} ${L.name.toLowerCase()}. Change their form from their sheet or the Tokens list.`);
+      },
+    });
+  };
+  return {
+    add: edit, edit,
+    async lift() {
+      const store = await sheetStoreFor(pid), L = lycOf(charOf(store.view)), e = ent(pid);
+      if (!L || !confirm(`Lift ${L.name.toLowerCase()} from ${e?.name || "this character"}? They go back to their own form and lose everything it gave them.`)) return;
+      store.mutate((d) => { charOf(d).lyc = null; }, { key: "c:lyc", delay: 100 });
+      tokenForm(e, null, "h");
+      if (e) logPush({ k: "note", id: e.id, who: e.name, text: `is freed of ${L.name.toLowerCase()}` });
+      changed();
+      toast("The curse is lifted.");
+    },
+    setForm: (fid) => setCurseForm(pid, fid),
+  };
+}
+/* The Tokens list's Form button: the forms, to pick one. */
+function formDialog(e) {
+  const forms = e.lycForms || [];
+  openDlg(`<form><h2>${esc(e.name)}'s form</h2>
+    <div class="lycrow">${forms.map(([id, name]) => `<button type="button" class="btn ${(e.lform || "") === (id === "h" ? "" : name) ? "primary" : ""}" data-form="${esc(id)}">${esc(name)}</button>`).join("")}</div>
+    <p class="hint">Their token's picture and size change with their form. Edit the curse from their sheet on the Party tab.</p>
+    <div class="dlg-actions"><button type="button" class="btn" data-close>Close</button></div></form>`, () => dlg.close(), (root) => {
+    root.querySelectorAll("[data-form]").forEach((b) => b.addEventListener("click", () => { dlg.close(); setCurseForm(e.id, b.dataset.form); }));
+  });
+}
+
 function renderParty() {
   const box = $("#party");
   const pcs = state.ents.filter((e) => e.type === "pc");
@@ -2045,7 +2271,7 @@ function renderParty() {
       box.appendChild(el);
       mountBook(el.querySelector(".book"), store, { canEdit: true, library });
       // hit points live on the token, so the sheet's HP box reads and writes the token directly
-      const charApi = mountChar(el.querySelector(".csheet"), store, { rules: () => state.rules || {}, name: () => ent(pid0)?.name || "",
+      const charApi = mountChar(el.querySelector(".csheet"), store, { rules: () => state.rules || {}, name: () => ent(pid0)?.name || "", curse: curseApi(pid0, () => el.ownerDocument),
         portrait: { async load() { const r = await fetch(`/api/portrait/${room}/${pid0}`, { cache: "no-store" }); return r.ok ? r.blob() : null; },
           save: (blob) => call(`portrait/${room}/${pid0}`, { method: "PUT", body: blob, pin }), remove: () => call(`portrait/${room}/${pid0}`, { method: "DELETE", pin }) },
         hp: {
@@ -2131,7 +2357,7 @@ async function showPcCard(pid) {
 }
 
 async function pullSheets() {
-  if (!state || tab !== "party" || document.hidden || !sheets.size) return;
+  if (!state || !partyShown() || (document.hidden && !partyCtl) || !sheets.size) return;
   try {
     const r = await call(`sheets/${room}`, { pin });
     for (const [pid, o] of sheets) o.store.adopt(r.sheets[pid] || blankSheet());
@@ -2964,6 +3190,31 @@ async function dmUseAction({ kind, ref, tid, pre = [] }) {
   });
 }
 
+/* ---------- wild magic (surge.js): make anyone surge, from any table; answer a sorcerer's chance of a surge ---------- */
+function surgeDialog(e) {
+  const tables = tablesOf(state);
+  openDlg(`<form><h2>Wild magic: ${esc(e.name)}</h2>
+    ${tables.length > 1 ? `<div class="field"><label for="f_stab">Table</label><select id="f_stab">${tables.map((t) => `<option value="${esc(t.id)}">${esc(t.name)} (d${t.die})</option>`).join("")}</select></div>` : `<p class="hint">Table: ${esc(tables[0].name)} (d${tables[0].die}). Change it or add your own in Settings.</p>`}
+    <p class="hint">The app rolls, then carries out what it can: damage and healing (with everyone's own saving throws, by where the tokens stand), temporary hit points, spell slots and sorcery points. Everyone sees it in the roll feed and the combat log.</p>
+    <div class="dlg-actions"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" data-sg="check">d20 first (${e.type === "pc" ? "their rules" : "a 1 surges"})</button><button type="button" class="btn primary" data-sg="table">Surge now</button></div></form>`, () => dlg.close(), (root) => {
+    root.querySelectorAll("[data-sg]").forEach((b) => b.addEventListener("click", async () => {
+      b.disabled = true;
+      try {
+        const r = await call(`surge/${room}`, { method: "POST", body: { actor: e.id, mode: b.dataset.sg, table: root.querySelector("#f_stab")?.value || "" }, pin });
+        showSurge(e.name, r);
+      } catch (err) { b.disabled = false; toast(err.message || "That didn't work."); }
+    }));
+  });
+}
+function showSurge(who, r) {
+  openDlg(`<form><h2>Wild magic: ${esc(who)}</h2>${surgeHTML(r.result, r.check, { dm: true })}
+    <div class="dlg-actions">${r.result && r.id && r.result.targets?.some((t) => (t.dealt || t.healed) && !r.applied?.[t.id]) ? '<button type="button" class="btn" data-sapply>Apply to hit points</button>' : ""}<button type="button" class="btn primary" data-close>Done</button></div></form>`, () => dlg.close(), (root) => {
+    const ap = root.querySelector("[data-sapply]");
+    if (ap) ap.onclick = async () => { ap.disabled = true; try { await call(`actapply/${room}`, { method: "POST", body: { id: r.id }, pin }); ap.textContent = "Applied"; pullActs(); pollState(); } catch { ap.disabled = false; } };
+  });
+  pullActs(); pollState();
+}
+
 /* The record of what was used, with Apply buttons for the damage and healing. */
 let actsList = [], actsKey = "";
 async function pullActs() {
@@ -2987,11 +3238,22 @@ function renderActs() {
     return `<li class="actrow" data-id="${a.id}">
       <div class="acthead"><b>${esc(r.actor.name)}</b> · ${esc(r.name)}${r.slot ? ` <small>(${ordinal(r.slot)} level)</small>` : ""} <small>${agoText(a.t)}</small></div>
       ${resultHTML(r, { dm: true })}
+      ${a.surge && !a.surge.used ? `<div class="actapply surgeask">${a.surge.ask === "tides" ? `<button class="btn small primary" data-surgefrom="${esc(a.id)}" title="They've used Tides of Chaos: you can have them surge now, and they get it back">Make them surge (Tides of Chaos)</button>`
+        : a.surge.ask ? `<button class="btn small primary" data-surgefrom="${esc(a.id)}" title="Wild Magic Surge (2014): you decide whether they roll a d20 after a spell; a 1 surges">Have them roll for wild magic</button>`
+        : `<small class="hint">Wild magic: they can roll for a surge.</small> <button class="btn small" data-surgefrom="${esc(a.id)}">Roll it for them</button>`}</div>` : ""}
       ${todo.length ? `<div class="actapply">${todo.map((t) => `<button class="btn small" data-apply="${esc(t.id)}">${t.dealt ? `−${t.dealt}` : `+${t.healed}`} ${esc(t.name)}</button>`).join("")}${todo.length > 1 ? '<button class="btn small primary" data-apply="*">Apply all</button>' : ""}</div>` : r.targets.some((t) => t.dealt || t.healed) ? '<small class="hint">Applied</small>' : ""}
     </li>`;
   }).join("") || '<li class="empty">Nothing used yet. Use an attack or spell from a stat block, or watch for your players\' Cast and Attack buttons.</li>';
 }
 $("#actList").addEventListener("click", async (e) => {
+  const sf = e.target.closest("[data-surgefrom]");
+  if (sf) {
+    sf.disabled = true;
+    const rec = actsList.find((x) => x.id === sf.dataset.surgefrom);
+    try { const r = await call(`surge/${room}`, { method: "POST", body: { from: sf.dataset.surgefrom }, pin }); showSurge(rec?.res?.actor?.name || "", r); }
+    catch (err) { sf.disabled = false; toast(err.message || "That didn't work."); }
+    return;
+  }
   const b = e.target.closest("[data-apply]");
   if (!b) return;
   const id = b.closest(".actrow").dataset.id;
@@ -3249,6 +3511,7 @@ $("#leave").onclick = () => {
     setInterval(pullActs, 3000);
     if (VIEW === "combat") enterCombatView();
     if (VIEW === "dice" || VIEW === "tokens") enterModView(VIEW);
+    if (VIEW === "party") { setTab("party"); $("#popParty").hidden = true; }   // (this whole screen is the party's)
     relayout();
     const startTab = new URLSearchParams(location.search).get("tab");
     if (VIEW === "full" && startTab && TABS[startTab]) setTab(startTab);
@@ -3375,6 +3638,15 @@ function openSettings() {
         ${RULES.map(([k, label, dflt]) => `<label class="check"><input type="checkbox" data-rule="${k}" ${ruleOn(k, dflt) ? "checked" : ""}> ${esc(label)}</label>`).join("")}
         <p class="hint">Players see these on their sheets. Multiclassing happens when you level a character up (choose the class gaining the level), or on their sheet with "Add a class".</p>
       </fieldset>
+      <fieldset class="setgroup"><legend>Wild magic</legend>
+        <label class="cf capsel"><span>Wild Magic sorcerers' surge rules</span><select data-wilded>
+          <option value="" ${!state.rules?.wild?.ed ? "selected" : ""}>Each sorcerer's own (a 2024 species means 2024 rules)</option>
+          <option value="2014" ${state.rules?.wild?.ed === "2014" ? "selected" : ""}>2014 for everyone: you decide when they roll; a 1 surges</option>
+          <option value="2024" ${state.rules?.wild?.ed === "2024" ? "selected" : ""}>2024 for everyone: they roll if they like, once a turn; a 20 surges</option></select></label>
+        <label class="check"><input type="checkbox" data-wild14 ${state.rules?.wild?.r14 === "always" ? "checked" : ""}> 2014 rules: always roll the d20 after a spell (instead of asking you each time)</label>
+        <p class="hint">After a Wild Magic sorcerer casts a spell with a slot through the app, the check happens by those rules. Under 2014 rules you get a button on the action record; with Tides of Chaos spent you can make them surge outright (2024: their next spell surges by itself). Either way it gives Tides of Chaos back. Tables: ${esc(tablesOf(state).map((t) => t.name).join(", "))}.</p>
+        <div class="atkbtns"><button type="button" class="btn small" data-wildtables>Edit the surge tables…</button></div>
+      </fieldset>
       <fieldset class="setgroup"><legend>Items players bring</legend>
         <label class="cf capsel"><span>When a character joins, the rarest item they can bring without asking</span><select data-cap>${CAP_CHOICES.map(([k, l]) => `<option value="${k}" ${(state.rules?.itemCap || "") === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
         <p class="hint">Players can pick anything from the item library while they make a character. Anything rarer than this arrives in their Inventory column waiting for you, and does nothing on their sheet until you allow it.</p>
@@ -3387,6 +3659,10 @@ function openSettings() {
     </form>`, () => dlg.close(), (root) => {
     fill(root);
     root.querySelector("[data-joinlist]").addEventListener("click", onJoinClick);
+    root.querySelector("[data-wildtables]").addEventListener("click", () => {
+      dlg.close();
+      openSurgeTables({ doc: document, tables: state.wild?.tables || [], onSave(tables) { state.wild = { ...(state.wild || {}), tables }; changed(); toast(`Saved ${tables.length} wild magic table${tables.length === 1 ? "" : "s"}.`); } });
+    });
     root.addEventListener("change", async (e) => {
       if (e.target.name === "joins") {
         setJoinsClosed(e.target.value === "closed");
@@ -3407,6 +3683,12 @@ function openSettings() {
         changed();
         toast(e.target.checked ? "Moves with nothing in the way are approved automatically." : "You approve each move yourself.");
         updateMoves(pendingMoves);
+        return;
+      }
+      if (e.target.matches("[data-wilded]") || e.target.matches("[data-wild14]")) {
+        state.rules = { ...(state.rules || {}), wild: { ed: root.querySelector("[data-wilded]").value, r14: root.querySelector("[data-wild14]").checked ? "always" : "ask" } };
+        changed();
+        toast("Wild magic rules saved.");
         return;
       }
       if (e.target.matches("[data-cap]")) {
