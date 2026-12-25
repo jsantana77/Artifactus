@@ -18,7 +18,7 @@ import { gearSummary, syncGearFromItems } from "./gear.js";
 import { openGearBuilder } from "./gearui.js";
 import { effAbilities, raceView } from "./races.js";
 import { call, uid, esc, clamp, TYPES, OBJECT_ICONS, OBJECT_SHAPES, OBJECT_TINTS, OBJECT_PRESETS, STRUCT_SHAPES, MapView, pingColor, PING_TTL, defaultPersp, FT_PER_SQUARE, turnKey, MIN_SQUARE, autoLineWidth, OBJECT_MIN, OBJECT_MAX, PERSON_MIN, PERSON_MAX } from "./common.js";
-import { mountRoller, rand } from "./dice.js";
+import { mountRoller, rand, rig as diceRig } from "./dice.js";
 import { SheetStore, mountBook, mountNotes, blankSheet } from "./sheet.js";
 import { Library, parseSpells } from "./library.js";
 import { openPopout } from "./popout.js";
@@ -3187,7 +3187,45 @@ async function dmUseAction({ kind, ref, tid, pre = [] }) {
     send: (body) => call(`act/${room}`, { method: "POST", body: { actor: tid, ...body }, pin }),
     apply: async (id) => { await call(`actapply/${room}`, { method: "POST", body: { id }, pin }); pullActs(); pollState(); },
     onResult: () => { pullActs(); pollState(); },
+    rig: canRig && !(combatDoc || document).body.classList.contains("hide-foe-hp"),   // (the quiet dice: never on a screen the players can see)
   });
+}
+
+/* ---------- the DM's quiet dice: for DM accounts the server allows (DM_FUDGE_ACCOUNTS) and nobody else. In "Use…" on a stat
+   block: decide whether an attack hits or a save fails. For the DM's own rolls (the dice tray, the creature cards): the next d20
+   succeeds or fails against a number. Players see ordinary rolls either way. ---------- */
+let canRig = false;
+async function loadPerks() {
+  try { canRig = !!(await call(`dmperks/${room}`, { pin })).rig; } catch { canRig = false; }
+  if (canRig) mountRigRow();
+}
+function mountRigRow() {
+  const host = $("#diceCard");
+  if (!host || host.querySelector(".rigrow")) return;
+  const row = document.createElement("div");
+  row.className = "rigrow rigdice";
+  row.title = "Decide your next d20 roll (this tray or a creature card). It shows as an ordinary roll.";
+  row.innerHTML = `<span class="riglbl">Next d20</span><div class="seg mini" role="group" aria-label="Next d20 roll">
+      <button type="button" data-drig="" aria-pressed="true">Dice decide</button><button type="button" data-drig="min" aria-pressed="false">Succeeds</button><button type="button" data-drig="under" aria-pressed="false">Fails</button></div>
+    <label class="rigdc">vs <input type="number" min="1" max="40" value="15" data-drigdc aria-label="Against this number"></label>`;
+  host.appendChild(row);
+  const show = () => {
+    const on = diceRig.min != null ? "min" : diceRig.under != null ? "under" : "";
+    row.querySelectorAll("[data-drig]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.drig === on));
+  };
+  const set = () => {
+    const on = row.querySelector('[data-drig][aria-pressed="true"]')?.dataset.drig || "", n = Number(row.querySelector("[data-drigdc]").value) || 15;
+    diceRig.min = on === "min" ? n : null;
+    diceRig.under = on === "under" ? n : null;
+  };
+  row.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-drig]");
+    if (!b) return;
+    row.querySelectorAll("[data-drig]").forEach((x) => x.setAttribute("aria-pressed", x === b));
+    set();
+  });
+  row.querySelector("[data-drigdc]").addEventListener("input", set);
+  diceRig.onUse = () => show();   // (one roll, then back to fair)
 }
 
 /* ---------- wild magic (surge.js): make anyone surge, from any table; answer a sorcerer's chance of a surge ---------- */
@@ -3495,6 +3533,7 @@ $("#leave").onclick = () => {
         if (shareDm) call(`roll/${room}`, { method: "POST", body: { dm: true, ...r }, pin }).catch(() => {});
       },
     });
+    loadPerks();
     $("#feedOn").checked = state.feedOn;
     $("#shareDm").checked = shareDm;
     pullSubs();

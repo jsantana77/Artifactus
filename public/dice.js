@@ -9,6 +9,24 @@ export const rand = (n) => {
 
 const clampInt = (v, lo = -50, hi = 50) => Math.min(hi, Math.max(lo, parseInt(v) || 0));
 
+/* The DM's quiet dice for their own rolls (one DM account only: the DM page shows the control when the server says so). The next
+   d20 roll comes out to at least `min` (it succeeds against that number) or below `under` (it fails), then rolls are fair again.
+   The dice shown are ordinary ones: a natural 20 or 1 only when nothing else will do, and a believable second die for advantage. */
+export const rig = { min: null, under: null, onUse: null };
+export function riggedD20(modifier, how = "normal") {
+  if (rig.min == null && rig.under == null) return null;
+  const ok = [];
+  for (let n = 1; n <= 20; n++) { const t = n + (Number(modifier) || 0); if (rig.min != null ? t >= rig.min : t < rig.under) ok.push(n); }
+  const plain = ok.filter((n) => n !== 20 && n !== 1), pool = plain.length ? plain : ok;
+  const pick = pool.length ? pool[rand(pool.length) - 1] : rig.min != null ? 20 : 1;
+  const used = { min: rig.min, under: rig.under };
+  rig.min = null; rig.under = null;
+  rig.onUse?.(used);
+  if (how !== "adv" && how !== "dis") return { a: pick, b: rand(20), pick };
+  const other = how === "adv" ? rand(pick) : pick - 1 + rand(21 - pick);
+  return rand(2) === 1 ? { a: pick, b: other, pick } : { a: other, b: pick, pick };
+}
+
 /* Roll an expression such as "2d6+3", "d20-1" or "4d8+2d6+5". */
 export function rollExpr(src) {
   const s = String(src || "").toLowerCase().replace(/\s+/g, "");
@@ -39,6 +57,11 @@ export function rollExpr(src) {
     }
   }
   if (!diceCount) throw new Error("Include at least one die, like 1d20+2.");
+  const d20s = parts.filter((p) => p.rolls && p.sides === 20);
+  if (d20s.length === 1 && d20s[0].rolls.length === 1 && d20s[0].sign > 0) {   // (one d20 in it: the DM's quiet dice can decide it)
+    const r = riggedD20(total - d20s[0].rolls[0]);
+    if (r) { total += r.pick - d20s[0].rolls[0]; d20s[0].rolls[0] = r.pick; }
+  }
   const first = parts[0];
   const nat = parts.filter((p) => p.rolls).length === 1 && first.rolls?.length === 1 && first.sides === 20 ? first.rolls[0] : null;
   return { total, parts, nat };
@@ -55,7 +78,8 @@ export function describe(r) {
 
 /* d20 with advantage or disadvantage. */
 export function rollAdv(mod, mode) {
-  const a = rand(20), b = rand(20);
+  const r = riggedD20(mod, mode);
+  const a = r ? r.a : rand(20), b = r ? r.b : rand(20);
   const pick = mode === "adv" ? Math.max(a, b) : Math.min(a, b);
   const m = mod ? (mod > 0 ? ` + ${mod}` : ` − ${Math.abs(mod)}`) : "";
   return {

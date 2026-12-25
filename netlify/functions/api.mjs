@@ -70,6 +70,10 @@
 //   DELETE /api/gng/CODE/seat?side=N      leave a seat (the player) or free it (the DM)
 //   POST   /api/gng/CODE/ai               the computer plays an army         { side, on }  (DM, or the other army's player)
 //   GET|PUT /api/gngformats               the DM account's saved setup formats  { formats }
+//   GET    /api/dmperks/CODE              what this DM account may do here  -> { rig }   (DM only)
+// The DM's quiet dice ("rig" on /api/act: "works" = attacks hit and targets fail their saves, "fails" = the reverse) work only
+// for DM accounts named in the DM_FUDGE_ACCOUNTS environment variable (names, comma-separated), signed in to a table they own.
+// Players' results and the combat log look the same either way; only the DM's own record says so.
 // A DM proves who they are with either the table PIN or "acct:<token>" in the x-pin header; the token only
 // works for tables the account owns. Player requests for a locked character carry the header x-player.
 import { raceById, effAbilities } from "../../public/races.js";
@@ -584,6 +588,7 @@ function surgeForPlayers(res, ents) {
 /* What players are allowed to read of a result: no armor classes of the things they hit. */
 function playerView(res) {
   const r = JSON.parse(JSON.stringify(res));
+  delete r.rigged;   // (the DM's decided outcome is the DM's to know)
   for (const t of r.targets || []) delete t.ac;
   return r;
 }
@@ -1114,6 +1119,15 @@ export default async (req) => {
       return (await hash(cred)) === meta.pinHash;
     };
     const dmOnly = async () => ((await isDm(req.headers.get("x-pin"))) ? null : fail(401, "Wrong PIN."));
+    /* The quiet dice: only for a DM account named in DM_FUDGE_ACCOUNTS (case doesn't matter), signed in to its own table. */
+    const mayRig = async () => {
+      const cred = req.headers.get("x-pin") || "";
+      if (!cred.startsWith("acct:")) return false;
+      const a = await acctFromToken(store, cred.slice(5));
+      if (!a || !(meta.owners || []).includes(a.id)) return false;
+      const allow = String(process.env.DM_FUDGE_ACCOUNTS || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+      return allow.includes(String(a.name || "").trim().toLowerCase());
+    };
     // Is this request allowed to act as the character? Open characters (no PIN set) always are.
     // A character that came from a player's account belongs to that account (and the DM). Others use their PIN, if any.
     const ownerOf = (pid) => store.get(`own/${room}/${cleanId(pid)}`, { type: "json" });
@@ -1474,8 +1488,12 @@ export default async (req) => {
       const infoOf = (e) => infoFor(e, state, bestiary);
       const targets = [];
       for (const e of tEnts) targets.push(await infoOf(e));
-      const res = resolveAction({ actor: { id: actorEnt.id, name: actorEnt.name }, action, targets, rng: serverRng, mode, slot: slotUsed, casterLevel });
+      // the DM's quiet dice: "works" (attacks hit, targets fail their saves) or "fails" (the reverse), for one DM account
+      const rig = (b.rig === "works" || b.rig === "fails") && dm && (await mayRig()) ? b.rig : "";
+      const steer = rig === "works" ? { atk: "hit", sv: "fail" } : rig === "fails" ? { atk: "miss", sv: "save" } : null;
+      const res = resolveAction({ actor: { id: actorEnt.id, name: actorEnt.name }, action, targets, rng: serverRng, mode, slot: slotUsed, casterLevel, steer });
       res.kind = b.kind;
+      if (rig) res.rigged = rig;   // (on the DM's own record only: players' copies and the combat log don't carry it)
       if (slotUsed && sheetBox) {   // spend the slot
         const sh = sheetBox.sheet;
         sh.slots[slotUsed].used += 1;
@@ -1571,6 +1589,11 @@ export default async (req) => {
     }
 
     // The DM's record of what was used, and applying its damage or healing to the tokens.
+    if (route === "dmperks" && req.method === "GET") {
+      const denied = await dmOnly();
+      if (denied) return denied;
+      return reply({ rig: await mayRig() });
+    }
     if (route === "acts" && req.method === "GET") {
       const denied = await dmOnly();
       if (denied) return denied;

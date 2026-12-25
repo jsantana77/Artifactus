@@ -1,5 +1,5 @@
 import { esc } from "./common.js";
-import { rand, rollExpr, describe } from "./dice.js";
+import { rand, rollExpr, describe, riggedD20 } from "./dice.js";
 
 /* Tap-to-roll for NPC and enemy stat cards, the same way a player's sheet does it: tap a number and it rolls, a roll bar shows the
    result, advantage and disadvantage apply to the next d20, and a natural 20 on an attack makes the next damage roll a critical hit.
@@ -88,7 +88,8 @@ function barInner(s, hasShare, share) {
 
 /* ----- the rolling itself ----- */
 function d20(modifier, how) {
-  const a = rand(20), b = rand(20);
+  const r = riggedD20(modifier, how);   // (the DM's quiet dice, when they've set them)
+  const a = r ? r.a : rand(20), b = r ? r.b : rand(20);
   const pick = how === "adv" ? Math.max(a, b) : how === "dis" ? Math.min(a, b) : a;
   const m = modifier ? (modifier > 0 ? ` + ${modifier}` : ` − ${Math.abs(modifier)}`) : "";
   const dice = how === "normal" ? `d20 [${a}]` : `d20 [${a}, ${b}] take ${how === "adv" ? "higher" : "lower"}`;

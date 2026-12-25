@@ -1588,3 +1588,12 @@ dialog.surgedlg{max-width:min(48rem,96vw)}
 .sfx{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;border:1px solid var(--line);border-radius:8px;padding:.35rem .45rem}
 .sfx .cf.sfxn{max-width:6.5rem}.sfx .cf.sfxd{max-width:7rem}
 .sfx input[data-x="fail"]{flex:1;min-width:10rem}
+/* the DM's quiet dice (one DM account) */
+.rigrow{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;margin:.55rem 0 .2rem;padding-top:.45rem;border-top:1px dashed var(--line)}
+.rigrow .riglbl{font-size:.78rem;color:var(--muted)}
+.rigrow .seg.mini button{font-size:.78rem}
+.rigrow .rigdc{font-size:.78rem;color:var(--muted);display:inline-flex;align-items:center;gap:.25rem}
+.rigrow .rigdc input{width:3.6rem;min-height:28px;padding:.1rem .35rem}
+.rigdice{margin:.6rem .2rem .2rem}
+.rigtag{margin:.1rem 0 .4rem;font-size:.8rem;color:#b9a3e8;font-style:italic}
+.hide-foe-hp .rigrow,.hide-foe-hp .rigtag{display:none!important}

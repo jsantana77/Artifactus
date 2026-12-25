@@ -191,6 +191,32 @@ function d20(rng, mode) {
   const b = rng(20);   // (a second die only with advantage or disadvantage)
   return { nat: mode === "adv" ? Math.max(a, b) : Math.min(a, b), dice: `d20 [${a}, ${b}] take ${mode === "adv" ? "higher" : "lower"}` };
 }
+/* A d20 whose result the DM has decided (one DM account's quiet option: see the act route). want(nat) says which natural rolls
+   give the result they chose; one of those is picked at random, avoiding avoid(nat) (a critical hit, when a plain hit will do)
+   unless nothing else gives it, and failing all of them the fallback face. With advantage or disadvantage the other die is a
+   believable one (no higher, or no lower). Players see an ordinary roll. */
+function steerD20(rng, mode, want, avoid, fallback) {
+  const ok = [];
+  for (let n = 1; n <= 20; n++) if (want(n)) ok.push(n);
+  const plain = ok.filter((n) => !avoid?.(n)), pool = plain.length ? plain : ok;
+  const nat = pool.length ? pool[rng(pool.length) - 1] : fallback;
+  if (mode !== "adv" && mode !== "dis") return { nat, dice: `d20 [${nat}]` };
+  const other = mode === "adv" ? rng(nat) : nat - 1 + rng(21 - nat);
+  const [a, b] = rng(2) === 1 ? [nat, other] : [other, nat];
+  return { nat, dice: `d20 [${a}, ${b}] take ${mode === "adv" ? "higher" : "lower"}` };
+}
+/* An attack roll: steered to hit or miss (steer "hit" | "miss"), or fair. */
+function attackD20(rng, mode, steer, bonus, ac, critMin = 20) {
+  if (steer !== "hit" && steer !== "miss") return d20(rng, mode);
+  if (ac == null) return steer === "hit" ? steerD20(rng, mode, (n) => n >= 12 && n < critMin, null, 15) : steerD20(rng, mode, (n) => n <= 8, null, 3);
+  if (steer === "hit") return steerD20(rng, mode, (n) => n >= critMin || (n !== 1 && n + bonus >= ac), (n) => n >= critMin, 20);
+  return steerD20(rng, mode, (n) => n < critMin && (n === 1 || n + bonus < ac), null, 1);
+}
+/* A saving throw: steered to fail or succeed (steer "fail" | "save"), or fair. */
+function saveD20(rng, steer, bonus, dc) {
+  if ((steer !== "fail" && steer !== "save") || !Number.isFinite(dc)) return d20(rng, "normal");
+  return steer === "fail" ? steerD20(rng, "normal", (n) => n + bonus < dc, null, 1) : steerD20(rng, "normal", (n) => n + bonus >= dc, null, 20);
+}
 const withBonus = (r, bonus) => ({ total: r.nat + bonus, nat: r.nat, detail: r.dice + (bonus ? (bonus > 0 ? ` + ${bonus}` : ` - ${Math.abs(bonus)}`) : "") });
 
 /* The result of using something.
@@ -250,8 +276,9 @@ export function parseDefenses(text) {
   return out;
 }
 const DAMAGE_WORDS = ["acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison", "psychic", "radiant", "slashing", "thunder"];
-function resolveActionCore({ actor, action, targets, rng, mode = "normal", slot = null, casterLevel = 1 }) {
+function resolveActionCore({ actor, action, targets, rng, mode = "normal", slot = null, casterLevel = 1, steer = null }) {
   const out = { type: "other", name: action.name, actor: { id: actor.id, name: actor.name }, mode, slot, shots: [], targets: [], dc: null, ability: null, notes: [] };
+  const st = steer || {};   // { atk: "hit" | "miss", sv: "fail" | "save" }: the DM's decided outcome (nothing for a fair roll)
   const tmap = new Map(targets.map((t) => [t.id, { id: t.id, name: t.name, ac: t.ac ?? null, outcome: "none", dealt: 0, healed: 0, save: null, hits: 0, shots: 0 }]));
   out.targets = [...tmap.values()];
   const list = out.targets;
@@ -263,11 +290,11 @@ function resolveActionCore({ actor, action, targets, rng, mode = "normal", slot 
     const a = action;
     const hasRoll = !a.noRoll && Number.isFinite(a.bonus);
     if (a.save && a.save.ability && !hasRoll) {   // a breath weapon: no attack roll, the target saves
-      return resolveSave({ out, list, targets, rng, dc: a.save.dc, ability: a.save.ability, damage: a.damage, half: /half/i.test(a.save.onSave || ""), actor, mode });
+      return resolveSave({ out, list, targets, rng, dc: a.save.dc, ability: a.save.ability, damage: a.damage, half: /half/i.test(a.save.onSave || ""), actor, mode, steer: st.sv });
     }
     out.type = "attack";
     for (const t of targets) {
-      const tr = tmap.get(t.id), roll = withBonus(d20(rng, mode), hasRoll ? a.bonus : 0);
+      const tr = tmap.get(t.id), roll = withBonus(hasRoll ? attackD20(rng, mode, st.atk, a.bonus, t.ac, a.critMin || 20) : d20(rng, mode), hasRoll ? a.bonus : 0);
       const critHit = roll.nat >= (a.critMin || 20);   // (a Champion's weapon attacks crit on 19 or 18 too)
       const hit = critHit || (roll.nat !== 1 && t.ac != null && roll.total >= t.ac);
       const unknown = t.ac == null && !critHit && roll.nat !== 1;
@@ -288,7 +315,7 @@ function resolveActionCore({ actor, action, targets, rng, mode = "normal", slot 
       if (shot.outcome === "hit" || shot.outcome === "crit") tr.hits++;
       if (shot.damage && shot.outcome !== "unknown") tr.dealt += shot.damage.total;
       if (a.save && a.save.ability && (shot.outcome === "hit" || shot.outcome === "crit")) {   // an attack that also forces a save (a poisoned sting)
-        const sv = withBonus(d20(rng, "normal"), t.save?.[a.save.ability] ?? 0);
+        const sv = withBonus(saveD20(rng, st.sv, t.save?.[a.save.ability] ?? 0, a.save.dc), t.save?.[a.save.ability] ?? 0);
         tr.save = { ability: a.save.ability, dc: a.save.dc, ...sv, success: sv.total >= a.save.dc };
       }
     }
@@ -302,7 +329,7 @@ function resolveActionCore({ actor, action, targets, rng, mode = "normal", slot 
   out.ability = prof.ability;
 
   if (prof.kind === "save") {
-    return resolveSave({ out, list, targets, rng, dc: action.dc, ability: prof.ability, damage: sc.damage, half: prof.half, actor, mode, effect: prof.effect });
+    return resolveSave({ out, list, targets, rng, dc: action.dc, ability: prof.ability, damage: sc.damage, half: prof.half, actor, mode, effect: prof.effect, steer: st.sv });
   }
   if (prof.kind === "attack") {
     out.type = "attack";
@@ -310,7 +337,7 @@ function resolveActionCore({ actor, action, targets, rng, mode = "normal", slot 
     const shotsN = Math.max(1, sc.shots);
     for (let i = 0; i < shotsN; i++) {
       const t = targets[i % targets.length], tr = tmap.get(t.id);
-      const roll = withBonus(d20(rng, mode), Number.isFinite(atk) ? atk : 0);
+      const roll = withBonus(attackD20(rng, mode, st.atk, Number.isFinite(atk) ? atk : 0, t.ac), Number.isFinite(atk) ? atk : 0);
       const outcome = roll.nat === 20 ? "crit" : roll.nat === 1 ? "miss" : t.ac == null ? "unknown" : roll.total >= t.ac ? "hit" : "miss";
       const shot = { target: t.id, roll, outcome, damage: null };
       if (outcome !== "miss") {
@@ -352,7 +379,7 @@ function resolveActionCore({ actor, action, targets, rng, mode = "normal", slot 
 }
 
 /* One damage roll for everyone; each target makes its own saving throw. */
-function resolveSave({ out, list, targets, rng, dc, ability, damage, half, actor, mode, effect }) {
+function resolveSave({ out, list, targets, rng, dc, ability, damage, half, actor, mode, effect, steer = "" }) {
   out.type = "save";
   out.dc = dc ?? null;
   out.ability = ability;
@@ -362,7 +389,7 @@ function resolveSave({ out, list, targets, rng, dc, ability, damage, half, actor
   if (!Number.isFinite(dc)) out.notes.push("There's no save DC for this. Set the spellcasting ability (or the DC on the stat block).");
   for (const t of targets) {
     const tr = list.find((x) => x.id === t.id);
-    const sv = withBonus(d20(rng, "normal"), t.save?.[ability] ?? 0);
+    const sv = withBonus(saveD20(rng, steer, t.save?.[ability] ?? 0, dc), t.save?.[ability] ?? 0);
     const success = Number.isFinite(dc) ? sv.total >= dc : null;
     tr.save = { ability, dc, ...sv, success };
     tr.outcome = success == null ? "unknown" : success ? "saved" : "failed";

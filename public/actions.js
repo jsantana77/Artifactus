@@ -53,6 +53,7 @@ export function surgeHTML(res, check, { dm = false } = {}) {
 
 export function resultHTML(res, { dm = false } = {}) {
   if (res.type === "surge") return surgeHTML(res, null, { dm });
+  if (dm && res.rigged) return `<p class="rigtag">You decided this one (${res.rigged === "works" ? "it works" : "it fails"}). Everyone else sees ordinary rolls.</p>${resultHTML({ ...res, rigged: undefined }, { dm })}`;
   const t = (id) => res.targets.find((x) => x.id === id);
   const lines = [];
   if (res.type === "save") {
@@ -93,6 +94,10 @@ export function openActionDialog(o) {
   const spellKind = o.kind === "spell" ? (o.spell?.entry ? classifySpell(o.spell.entry).kind : "other") : "attack";
   const needsTarget = spellKind !== "other";   // a spell with nothing to roll (Shield, Bless) can be cast with no target
   const attackish = o.kind === "attack" ? o.attack?.bonus != null : spellKind === "attack";   // (a breath weapon has no attack roll to take advantage on)
+  const saveish = o.kind === "attack" ? !!o.attack?.save : spellKind === "save";
+  // the DM's quiet dice (one DM account, o.rig): decide whether it works; players see ordinary rolls
+  const rigLabels = attackish ? (saveish ? ["Hits (and they fail the save)", "Misses"] : ["Hits", "Misses"]) : ["They fail the save", "They make the save"];
+  let rig = "";
   let mode = "normal", slot = slotChoices[0] ?? null;
 
   const groups = [...new Set(o.tokens.map((t) => t.type))].sort((a, b) => (TYPE_ORDER[a] ?? 9) - (TYPE_ORDER[b] ?? 9));
@@ -107,6 +112,7 @@ export function openActionDialog(o) {
     dlg.querySelector("[data-go]").disabled = blocked;
     dlg.querySelector("[data-warn]").textContent = blocked ? `No spell slots of level ${o.spell.level} or higher are left.` : "";
     dlg.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.mode === mode));
+    dlg.querySelectorAll("[data-rig]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.rig === rig));
   };
 
   const area = o.area || (o.spell?.entry?.desc ? areaFrom(o.spell.entry.desc) : null);   // a fireball's sphere, a dragon's cone...
@@ -117,6 +123,7 @@ export function openActionDialog(o) {
     ${attackish ? `<div class="seg mini" role="group" aria-label="Roll with" style="margin:.2rem 0 .5rem">${[["dis", "Disadv."], ["normal", "Normal"], ["adv", "Adv."]].map(([k, l]) => `<button type="button" data-mode="${k}" aria-pressed="${k === "normal"}">${l}</button>`).join("")}</div>` : ""}
     <div class="acttargets" data-targets>${area && o.place ? `<p class="aoeplace"><button type="button" class="btn small primary" data-place>Place the ${esc(areaLabel(area))} on the map</button> <span class="hint">Everyone inside is ticked.</span></p>` : ""}<p class="hint" style="margin:.2rem 0">Choose who it is aimed at. You can pick more than one.</p>${targetRows || '<p class="empty">There is nothing on the map to aim at.</p>'}</div>
     ${o.dm && o.share ? `<label class="check" style="margin-top:.5rem"><input type="checkbox" data-share ${o.share.get() ? "checked" : ""}> Players see these rolls</label>` : ""}
+    ${o.dm && o.rig && (attackish || saveish) ? `<div class="rigrow" title="Decide how it goes. The dice still show an ordinary roll to everyone else."><span class="riglbl">Outcome</span><div class="seg mini" role="group" aria-label="Outcome">${[["", "Dice decide"], ["works", rigLabels[0]], ["fails", rigLabels[1]]].map(([k, l]) => `<button type="button" data-rig="${k}" aria-pressed="${k === ""}">${l}</button>`).join("")}</div></div>` : ""}
     ${o.kind === "attack" && o.riders?.available?.length ? `<fieldset class="actriders"><legend>If it hits, also add</legend>${o.riders.available.map((r) => (r.slot
       ? `<label class="cf"><span>Divine Smite</span><select data-rsmite><option value="0">No smite</option>${[1, 2, 3, 4, 5].filter((l) => o.slots?.[l] && o.slots[l].max - o.slots[l].used > 0).map((l) => `<option value="${l}" ${o.riders.smite === l ? "selected" : ""}>Level ${l} slot: ${smiteDice(l)} radiant (+1d8 vs undead and fiends)</option>`).join("")}</select></label>`
       : `<label class="check"><input type="checkbox" data-rid="${esc(r.id)}" ${(o.riders.on || []).includes(r.id) ? "checked" : ""}> ${esc(r.label)}</label>`)).join("")}
@@ -136,6 +143,7 @@ export function openActionDialog(o) {
     });
   });
   dlg.querySelectorAll("[data-mode]").forEach((b) => { b.onclick = () => { mode = b.dataset.mode; draw(); }; });
+  dlg.querySelectorAll("[data-rig]").forEach((b) => { b.onclick = () => { rig = b.dataset.rig; draw(); }; });
   dlg.querySelector("[data-slot]")?.addEventListener("change", (e) => { slot = Number(e.target.value); draw(); });
   dlg.querySelector("[data-share]")?.addEventListener("change", (e) => o.share.set(e.target.checked));
 
@@ -147,7 +155,7 @@ export function openActionDialog(o) {
     dlg.querySelector("[data-warn]").textContent = "";
     try {
       const riders = [...dlg.querySelectorAll("[data-rid]:checked")].map((i) => i.dataset.rid), smite = Number(dlg.querySelector("[data-rsmite]")?.value) || 0;
-      const out = await o.send({ kind: o.kind, ref: o.ref, targets, mode: attackish ? mode : "normal", slot: leveled ? slot : undefined, visible: o.dm ? !!o.share?.get() : undefined, ...(riders.length || smite ? { riders, smite } : {}) });
+      const out = await o.send({ kind: o.kind, ref: o.ref, targets, mode: attackish ? mode : "normal", slot: leveled ? slot : undefined, visible: o.dm ? !!o.share?.get() : undefined, ...(riders.length || smite ? { riders, smite } : {}), ...(rig ? { rig } : {}) });
       const res = out.result;
       // wild magic: a surge that already happened (Tides of Chaos, a check the campaign always rolls), or the chance to roll for one
       const surgeNow = out.surge ? `<div class="surgewrap">${surgeHTML(out.surge.result, out.surge.check, { dm: o.dm })}</div>` : "";
