@@ -119,6 +119,12 @@ async function load() {
     acct.name = r.name;
     data = { campaigns: r.campaigns, characters: r.characters || [], playing: r.playing || [] };
     render();
+    if (r.quiet && !$("#quietNote")) {   // (only an account the quiet dice are on for sees this)
+      const p = document.createElement("p");
+      p.id = "quietNote"; p.className = "hint"; p.style.margin = ".3rem 0 .6rem";
+      p.textContent = "Quiet dice: on for this account, in the campaigns listed here (whether you open them here or with their PIN).";
+      $("#list").before(p);
+    }
   } catch (err) {
     const msg = `<li class="empty">Could not load your account: ${esc(err.message)}</li>`;
     $("#charList").innerHTML = msg;

@@ -72,7 +72,8 @@
 //   GET|PUT /api/gngformats               the DM account's saved setup formats  { formats }
 //   GET    /api/dmperks/CODE              what this DM account may do here  -> { rig }   (DM only)
 // The DM's quiet dice ("rig" on /api/act: "works" = attacks hit and targets fail their saves, "fails" = the reverse) work only
-// for DM accounts named in the DM_FUDGE_ACCOUNTS environment variable (names, comma-separated), signed in to a table they own.
+// for DM accounts named in the DM_FUDGE_ACCOUNTS environment variable (names, comma-separated), on tables those accounts own
+// (signed in with the account, or with the table's PIN).
 // Players' results and the combat log look the same either way; only the DM's own record says so.
 // A DM proves who they are with either the table PIN or "acct:<token>" in the x-pin header; the token only
 // works for tables the account owns. Player requests for a locked character carry the header x-player.
@@ -424,6 +425,15 @@ const nameKey = (n) => `acctname/${n}`;
 const cleanAcctName = (s) => String(s || "").trim().toLowerCase();
 const ACCT_NAME = /^[a-z0-9][a-z0-9_.-]{2,23}$/;
 const acctToken = async (a) => `${a.id}.${await hash(`tok|${a.pwHash}|${a.id}`)}`;
+/* The DM accounts allowed the quiet dice: the DM_FUDGE_ACCOUNTS environment variable (names, separated by commas; capitals,
+   spaces and quotes around a name don't matter). Read each time, from Netlify's environment or the process's. */
+function quietNames() {
+  let raw = "";
+  try { raw = globalThis.Netlify?.env?.get?.("DM_FUDGE_ACCOUNTS") || ""; } catch { /* not on Netlify */ }
+  raw = raw || process.env.DM_FUDGE_ACCOUNTS || "";
+  return String(raw).split(/[,;\n]/).map((x) => x.trim().replace(/^["'@\s]+|["'\s]+$/g, "").toLowerCase()).filter(Boolean);
+}
+const quietFor = (a) => !!a && quietNames().includes(cleanAcctName(a.name));
 async function acctFromToken(store, token) {
   const [id, sig] = String(token || "").split(".");
   if (!id || !sig) return null;
@@ -929,7 +939,7 @@ export default async (req) => {
             campaign: camp?.campaign?.name?.trim() || `Campaign ${p.code}`, status: tmeta ? p.status : "gone", t: p.t,
             stage: tmeta && p.status === "active" ? await stageOf(p.code) : "" };
         }));
-        return reply({ name: a.name, campaigns: campaigns(), characters, playing });
+        return reply({ name: a.name, campaigns: campaigns(), characters, playing, ...(quietFor(a) ? { quiet: true } : {}) });
       }
 
       // ----- the player's character library -----
@@ -1120,13 +1130,17 @@ export default async (req) => {
     };
     const dmOnly = async () => ((await isDm(req.headers.get("x-pin"))) ? null : fail(401, "Wrong PIN."));
     /* The quiet dice: only for a DM account named in DM_FUDGE_ACCOUNTS (case doesn't matter), signed in to its own table. */
+    /* Signed in with that account, or with the table's PIN on a table that belongs to that account. */
     const mayRig = async () => {
+      if (!quietNames().length) return false;
       const cred = req.headers.get("x-pin") || "";
-      if (!cred.startsWith("acct:")) return false;
-      const a = await acctFromToken(store, cred.slice(5));
-      if (!a || !(meta.owners || []).includes(a.id)) return false;
-      const allow = String(process.env.DM_FUDGE_ACCOUNTS || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
-      return allow.includes(String(a.name || "").trim().toLowerCase());
+      if (cred.startsWith("acct:")) {
+        const a = await acctFromToken(store, cred.slice(5));
+        return !!a && (meta.owners || []).includes(a.id) && quietFor(a);
+      }
+      if (!(await isDm(cred))) return false;
+      for (const id of meta.owners || []) if (quietFor(await store.get(acctKey(cleanId(id)), { type: "json" }))) return true;
+      return false;
     };
     // Is this request allowed to act as the character? Open characters (no PIN set) always are.
     // A character that came from a player's account belongs to that account (and the DM). Others use their PIN, if any.
