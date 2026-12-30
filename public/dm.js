@@ -1,5 +1,6 @@
 import { setupDmLayout } from "./dmlayout.js";
 import { openItemLibrary } from "./itemlib.js";
+import { readItemFile, downloadItems } from "./itemio.js";
 import { tacticsFor, tacticsHTML, dangerOf, diceAvg } from "./tactics.js";
 import { pcFromSheet, parseBonus, parseDamageText } from "./actionrules.js";
 import { isCollapsed, setCollapsed } from "./dmlayout.js";
@@ -1710,7 +1711,7 @@ function renderInv() {
       ${o.npc ? `<div class="colbtns">${o.kind === "npc" ? `<button class="btn small ${open ? "primary" : ""}" data-shop="${o.id}" aria-pressed="${open}" type="button">${open ? "Close the shop" : "Open as a shop"}</button>` : ""}
         ${items.length ? "" : `<button class="btn small ghost" data-dropinv="${o.id}" type="button" title="Take this column away (it has nothing in it)">Remove</button>`}</div>` : ""}
       <div class="items">${items.map((it) => itemCard(it, o)).join("")}</div>
-      <div class="coladd"><button class="btn small" data-add="${o.id}" type="button">Add item</button><button class="btn small ghost" data-lib="${o.id}" type="button" title="Add from the item library">Library…</button></div>
+      <div class="coladd"><button class="btn small" data-add="${o.id}" type="button">Add item</button><button class="btn small ghost" data-lib="${o.id}" type="button" title="Add from the item library">Library…</button><button class="btn small ghost" data-upload="${o.id}" type="button" title="Add items from a file (.json), like the ones an item's Download makes">Upload…</button></div>
     </section>`;
   }).join("");
   const choices = state.ents.filter((e) => (e.type === "npc" || e.type === "enemy") && !Array.isArray(state.inv[e.id]));
@@ -1742,6 +1743,8 @@ board.addEventListener("click", (e) => {
   if (add) return itemDialog(add.dataset.add, null);
   const lib = e.target.closest("[data-lib]");
   if (lib) return openItems(lib.dataset.lib);
+  const up = e.target.closest("[data-upload]");
+  if (up) { uploadTo = up.dataset.upload; $("#itemUpFile").click(); return; }
   const sh = e.target.closest("[data-shop]");
   if (sh) {
     const id = sh.dataset.shop, open = !shopOpen(id);
@@ -1775,6 +1778,34 @@ board.addEventListener("change", (e) => {
   const sel = e.target.closest("[data-addinv]");
   if (!sel || !sel.value) return;
   openInvFor(sel.value);
+});
+
+/* Items from files (.json): each comes in as a new item, in the column whose Upload… was pressed. On an enemy it starts equipped,
+   the same as a new item added by hand. */
+let uploadTo = "stash";
+$("#itemUpFile").addEventListener("change", async (e) => {
+  const files = [...(e.target.files || [])];
+  e.target.value = "";
+  if (!files.length) return;
+  const o = owners().find((x) => x.id === uploadTo);
+  if (!o) { toast("That inventory isn't there any more. Choose another."); return; }
+  const added = [], problems = [];
+  for (const f of files) {
+    try {
+      if (f.size > 2 * 1024 * 1024) throw new Error("it's over 2 MB");
+      const { items, skipped } = readItemFile(await f.text());
+      added.push(...items);
+      if (skipped) problems.push(`${f.name}: ${skipped} without a name skipped`);
+    } catch (err) { problems.push(`${f.name}: ${err.message}`); }
+  }
+  if (added.length) {
+    const enemy = ent(o.id)?.type === "enemy";
+    for (const it of added) { if (o.npc) it.use = enemy; (state.inv[o.id] ||= []).push(it); }
+    changed();
+  }
+  const where = o.kind === "stash" ? "the party stash" : o.kind === "dm" ? "your own items (DM only)" : `${o.name}'s inventory`;
+  toast(added.length ? `${added.length === 1 ? added[0].name : `${added.length} items`} added to ${where}.${problems.length ? ` (${problems.join("; ")})` : ""}`
+    : `Nothing added. ${problems.join("; ")}`);
 });
 
 /* The item library: copies go into whichever column is chosen (an enemy uses what it's given; an NPC keeps it, for its shop). */
@@ -1836,7 +1867,7 @@ async function itemDialog(owner, it) {
         <button type="button" class="btn small ghost" data-gclear ${it?.gear ? "" : "hidden"}>Remove the stats</button></div>
       <div class="field pwfield"><span class="lbl">Powers and story</span>
         <div data-pwbox>${it ? powersHTML(it, { dm: true }) || '<p class="hint">None yet. Evolve it to give it powers, magic or a new name, keeping it the same item (whoever holds it keeps it).</p>' : '<p class="hint">Add the item first; then you can evolve it.</p>'}</div>
-        ${it ? '<button type="button" class="btn small primary" data-evolve>Evolve this item…</button> <button type="button" class="btn small" data-tohb title="Players in your campaigns can pick it in Session 0, and you can add it from the item library">Add to the homebrew library</button>' : ""}</div>
+        ${it ? '<button type="button" class="btn small primary" data-evolve>Evolve this item…</button> <button type="button" class="btn small" data-tohb title="Players in your campaigns can pick it in Session 0, and you can add it from the item library">Add to the homebrew library</button> <button type="button" class="btn small ghost" data-itemdl title="Save it as a file (.json), with its powers and story, to upload into another campaign or share">Download</button>' : ""}</div>
       ${npc ? `<label class="check"><input type="checkbox" name="use" ${(it ? isEquipped(it) : oe.type === "enemy") ? "checked" : ""}> Equipped: ${esc(oe.name)} is using it</label>
         <p class="hint eqhint">An equipped weapon is one of its attacks, a shield adds to its AC, a magic focus to its spells.${oe.type === "npc" ? " In a shop, equipped things aren't for sale." : ""}</p>` : ""}
       ${npc && oe.type === "npc" && it && buyers.length ? `<fieldset class="sellbox"><legend>Sell it to a player</legend>
@@ -1897,6 +1928,13 @@ async function itemDialog(owner, it) {
           const r = await addToHomebrewLib(it, holder?.type === "pc" ? holder.name : "");
           toast(r.already ? `${it.name} is already in the homebrew library.` : `${it.name} is in the homebrew library: players in your campaigns can pick it in Session 0.`);
         } catch (err) { toast(err.message); e.currentTarget.disabled = false; }
+      });
+      root.querySelector("[data-itemdl]")?.addEventListener("click", () => {
+        const form = root.querySelector("form");
+        if (!form.reportValidity()) return;
+        applyItemForm(owner, it, Object.fromEntries(new FormData(form)), pendingGear);   // (what was just typed goes in the file too)
+        changed();
+        downloadItems(document, [it], it.name);
       });
       root.querySelector("[data-evolve]")?.addEventListener("click", () => {
         const form = root.querySelector("form");

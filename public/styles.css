@@ -1185,7 +1185,7 @@ h4.gh small{color:var(--mute);font-weight:400}
 /* ---------- the item library ---------- */
 .invtools .hint{margin:0}
 .coladd{display:flex;gap:.4rem;margin-top:.3rem}
-.coladd .btn{flex:1}
+.coladd .btn{flex:1;white-space:nowrap;padding-inline:.45rem}
 .itemdlg{width:min(96vw,820px)}
 .itemdlg .monfilters select{max-width:100%}
 .itarget{display:flex;align-items:center;gap:.5rem;margin:.1rem 0 .4rem}
