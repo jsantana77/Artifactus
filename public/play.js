@@ -657,7 +657,7 @@ function bindStore() {
       portrait: { async load() { const r = await fetch(`/api/portrait/${room}/${me}`, { cache: "no-store" }); return r.ok ? r.blob() : null; },
         save: (blob) => call(`portrait/${room}/${me}`, { method: "PUT", body: blob, ...auth() }), remove: () => call(`portrait/${room}/${me}`, { method: "DELETE", ...auth() }) },
       equipment: { status: () => ({ campaign: "this campaign", s0: st?.stage === "s0" }), openLibrary: openGearLibrary } }],
-    ["#spellBody", mountBook, { canEdit: true, library, onCast: (sp) => useAction("spell", sp) }],
+    ["#spellBody", mountBook, { canEdit: true, library, onCast: (sp) => useAction("spell", sp, sp.race ? { dc: sp.dc, atk: sp.atk, spellMod: sp.mod, free: sp.free, noSlots: !sp.free } : {}) }],   // (a racial spell: its own ability and uses)
     ["#noteBody", mountNotes, { canEdit: true, name: myName }],
   ]) {
     const host = $(sel);

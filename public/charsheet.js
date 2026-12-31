@@ -10,7 +10,7 @@ import { gearAttack, gearEffects, gearSummary, MASTERY, weaponOf, acOf } from ".
 import { itemMetaHTML, addOwnItem, removeOwnItem, ITEMS_MAX } from "./npcgear.js";
 import { ridersFor, smiteDice } from "./riders.js";
 import { openGearBuilder } from "./gearui.js";
-import { RACES, RACE_GROUPS, ABK, ABIL_NAMES, SKILL_NAMES, raceView, effAbilities, effSkills, raceSkills, grantedSkills, asiText, applyRace, setPick } from "./races.js";
+import { RACES, RACE_GROUPS, ABK, ABIL_NAMES, SKILL_NAMES, raceView, effAbilities, effSkills, raceSkills, grantedSkills, asiText, applyRace, setPick, raceRest } from "./races.js";
 import { CLASS_LIST, SUBCLASSES, classNamed, subclassNamed } from "./subclasses.js";
 import { esc, uid } from "./common.js";
 import { rand, rollExpr, describe, riggedD20 } from "./dice.js";
@@ -203,7 +203,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
      Race box is kept (shown as "Typed in") and gets no bonuses until a race is chosen, so nobody's numbers change by surprise. */
   const raceField = (c) => {
     const id = c.race?.id || "", typed = String(c.info.race || "").trim(), rv2 = raceView(c);
-    const opt = (r) => `<option value="${r.id}" ${r.id === id ? "selected" : ""}>${esc(r.name)}${r.group === "2014" ? ` (${esc(r.src)})` : ""}</option>`;
+    const opt = (r) => `<option value="${r.id}" ${r.id === id ? "selected" : ""}>${esc(r.name)}${r.group !== "2024" ? ` (${esc(r.src)})` : ""}</option>`;
     const choose = `<option value="" ${id ? "" : "selected"}>${typed && !id ? `Typed in: ${esc(typed)}` : "Choose…"}</option>`;
     const groups = RACE_GROUPS.map((g) => `<optgroup label="${g.label}">${RACES.filter((r) => r.group === g.id).map(opt).join("")}</optgroup>`).join("");
     const choices = rv2 && rv2.e ? raceChoices(c, rv2) : "";
@@ -218,9 +218,16 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
     return v.e.choices.map((ch) => {
       if (ch.kind === "opt") {
         const cur = picks[ch.key] || "";
-        return `<label class="cf"><span>${esc(ch.label)}</span><select data-rc="${ch.key}:0"><option value="">Choose…</option>${ch.options.map((o) => `<option value="${o.id}" ${o.id === cur ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select></label>`;
+        return `<label class="cf"><span>${esc(ch.label)}</span><select data-rc="${ch.key}:0"><option value="">${esc(ch.none || "Choose…")}</option>${ch.options.map((o) => `<option value="${o.id}" ${o.id === cur ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select></label>`;
       }
       const cur = [].concat(picks[ch.key] || []);
+      if (ch.kind === "flex") {   // the newer books: +2 and +1, or +1, +1 and +1 (nothing with the 2024 rules)
+        const mode = cur[0] || "", n = mode === "21" ? 2 : mode === "111" ? 3 : 0;
+        const ab = (i) => `<select data-rc="${ch.key}:${i}" aria-label="${mode === "21" ? (i === 1 ? "+2 to" : "+1 to") : "+1 to"}"><option value="">Choose…</option>${ABK.map((k) => `<option value="${k}" ${cur[i] === k ? "selected" : ""}>${ABIL_NAMES[k]}</option>`).join("")}</select>`;
+        return `<label class="cf"><span>${esc(ch.label)}</span><select data-rc="${ch.key}:0"><option value="" ${mode ? "" : "selected"}>None (2024 rules: from your background)</option><option value="21" ${mode === "21" ? "selected" : ""}>+2 and +1</option><option value="111" ${mode === "111" ? "selected" : ""}>+1, +1 and +1</option></select></label>
+          ${n ? `<div class="cf flexpicks">${Array.from({ length: n }, (_, j) => `<label class="cf mini"><span>${mode === "21" ? (j === 0 ? "+2 to" : "+1 to") : "+1 to"}</span>${ab(j + 1)}</label>`).join("")}</div>` : ""}
+          ${v.e.book ? `<small class="hint">The original book gave ${esc(v.e.book)}.</small>` : ""}`;
+      }
       const list = ch.kind === "abil" ? ABK.filter((k) => !ch.not.includes(k)).map((k) => [k, ABIL_NAMES[k]]) : (ch.from || Object.keys(SKILL_NAMES)).map((k) => [k, SKILL_NAMES[k]]);
       return Array.from({ length: ch.count }, (_, i) => `<label class="cf"><span>${esc(ch.label)}${ch.count > 1 ? ` (${i + 1})` : ""}</span><select data-rc="${ch.key}:${i}"><option value="">Choose…</option>${list.map(([k, n]) => `<option value="${k}" ${cur[i] === k ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`).join("");
     }).join("");
@@ -577,7 +584,8 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
     root.querySelectorAll("[data-acb]").forEach((el) => {
       el.innerHTML = [gfx.ac || acNow.lyc?.ac ? `${gfx.ac ? `+${gfx.ac} ${esc(gfx.acFrom)} ` : ""}${acNow.lyc?.ac ? `+${acNow.lyc.ac} ${esc(acNow.lyc.from)} ` : ""}<b>= ${acNow.typed}</b>` : "",
         sxNow.unarmored ? `Without armor: <b>${13 + mod(eff.dex)}</b> (Draconic Resilience)` : "",
-        cxNow.unarmored ? `Without armor: <b>${10 + mod(eff.dex) + mod(eff[cxNow.unarmored])}</b> (Unarmored Defense)` : ""].filter(Boolean).join("<br>");
+        cxNow.unarmored ? `Without armor: <b>${10 + mod(eff.dex) + mod(eff[cxNow.unarmored])}</b> (Unarmored Defense)` : "",
+        acNow.nat?.v ? `${esc(acNow.nat.name)}: <b>${acNow.nat.v}</b>` : acNow.nat?.bonus ? `+${acNow.nat.bonus} ${esc(acNow.nat.name)} (add it to what you type)` : ""].filter(Boolean).join("<br>");
     });
     root.querySelectorAll("[data-abrace]").forEach((el) => {
       const k = el.dataset.abrace, base = Number(c.abilities[k]) || 10, rb = rvNow?.asi[k] || 0, fb = eff[k] - Math.max(1, Math.min(30, base + rb));
@@ -733,7 +741,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
       tell(`Raging! +${rageDamage(lvIn("Barbarian"))} damage on Strength melee weapon attacks, half damage from bludgeoning, piercing and slashing, and advantage on Strength checks and saves.`);
       return;
     }
-    if (act === "srest" || act === "lrest") { mut((ch) => rest(ch, act === "lrest" ? "long" : "short")); tell(act === "lrest" ? "Long rest: everything is back." : "Short rest: short-rest uses are back."); return; }
+    if (act === "srest" || act === "lrest") { mut((ch) => { rest(ch, act === "lrest" ? "long" : "short"); raceRest(ch, act === "lrest" ? "long" : "short"); }); tell(act === "lrest" ? "Long rest: everything is back." : "Short rest: short-rest uses are back."); return; }
     if (act === "wind") {
       const w = res.find((x) => x.key === "wind");
       if (!w || w.used >= w.max) { tell("Second Wind is used until a short rest."); return; }

@@ -310,6 +310,11 @@ dialog h2{margin-bottom:1rem}
 /* ---------- spell library picker + details ---------- */
 .spell{display:block!important;padding:.35rem 0}
 .spell .srow{display:flex;align-items:center;gap:.5rem}
+.rspell .pips{display:flex;gap:.3rem;flex:none}
+.rspell .pip{width:20px;height:20px}
+.rspell.later .sname{color:var(--mute)}
+.rspell .sinfo small{white-space:normal}
+.racecast{margin:.1rem 0 .3rem}
 .sdetail{margin:.4rem 0 .2rem 1.7rem;padding:.5rem .6rem;background:#1a2030;border-radius:8px;font-size:.93rem}
 .sdetail p{margin:.15rem 0;white-space:pre-wrap}
 .sdetail .smeta{color:var(--mute)}

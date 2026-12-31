@@ -1,5 +1,6 @@
 import { call, esc, uid } from "./common.js";
 import { blankChar } from "./charsheet.js";
+import { raceSpells, racePerText, useRaceSpell, raceRest, ABIL_NAMES } from "./races.js";
 import { NOTE_KINDS, openNotesDoc } from "./chardoc.js";
 
 /* A character sheet holds notes, spell slots and known spells.
@@ -158,6 +159,34 @@ export function mountBook(root, store, { canEdit = true, library = null, onCast 
       </div>
     </form>`;
 
+  /* Spells from the character's race: worked out from the race (nothing to add by hand), with their uses per rest. */
+  const raceSection = (d) => {
+    const rm = d.char ? raceSpells(d.char) : null;
+    if (!rm || !rm.list.length) return "";
+    const row = (s) => {
+      if (!s.name) return `<li class="spell"><div class="srow"><span class="sinfo"><b>${s.level === 0 ? "A cantrip" : "A spell"} to choose</b><small>Choose it on the Sheet tab, under Race: ${esc(s.missing)}.</small></span></div></li>`;
+      const lim = s.max !== Infinity, rid = `race:${s.key}`;
+      const pips = lim && s.ready ? `<span class="pips">${Array.from({ length: s.max }, (_, i) => {
+        const avail = i < s.left;
+        return `<button class="pip ${avail ? "" : "used"}" data-act="rpip" data-avail="${avail ? 1 : 0}" aria-label="${esc(s.name)}, ${avail ? "a use left. Tap to use it" : "used. Tap to give it back"}" ${canEdit ? "" : "disabled"}></button>`;
+      }).join("")}</span>` : "";
+      const per = racePerText(s);
+      const when = s.ready ? `${s.level === 0 ? "Cantrip" : ORD[s.level] + " level"}${s.castAt > s.level ? ` (cast as ${ORD[s.castAt]} level)` : ""}${per ? ` · ${per}` : ""}${lim && rm.slots ? ", or with a spell slot" : ""}` : `From character level ${s.at}`;
+      return `<li class="spell rspell${s.ready ? "" : " later"}" data-rsp="${s.key}" data-id="${rid}">
+        <div class="srow">
+          ${pips}
+          <span class="sinfo"><b class="sname">${esc(s.name)}</b><small>${when}${s.note ? ` · ${esc(s.note)}` : ""}</small></span>
+          ${library?.find(s.name) ? `<button class="btn small ghost" data-act="info" aria-expanded="${open.has(rid)}">Info</button>` : ""}
+          ${canEdit && s.ready && (onCast || lim) ? '<button class="btn small" data-act="rcast">Cast</button>' : ""}
+        </div>
+        ${details({ id: rid, name: s.name })}
+      </li>`;
+    };
+    return `<div class="bookhead" style="margin-top:.8rem"><h3>From your race: ${esc(rm.race)}</h3></div>
+      <p class="hint racecast">${ABIL_NAMES[rm.abil]}${rm.auto ? " (chosen for you: you can change it on the Sheet tab, under Race)" : ""} · spell save DC ${rm.dc} · spell attack ${rm.atk >= 0 ? "+" : "−"}${Math.abs(rm.atk)}. They come from your race, so there is nothing to add: each one has its own uses.</p>
+      <ul class="spells">${[...rm.list].sort((a, b) => (a.ready === b.ready ? 0 : a.ready ? -1 : 1) || a.level - b.level).map(row).join("")}</ul>`;
+  };
+
   function render(force) {
     if (!force && typingIn(root)) return;
     const d = store.view;
@@ -211,7 +240,8 @@ export function mountBook(root, store, { canEdit = true, library = null, onCast 
           <button class="btn small" data-act="addspell" aria-pressed="${adding}">${adding ? "Close" : "Add manually"}</button></span>` : ""}</div>
       ${picking && canEdit ? picker() : ""}
       ${adding && canEdit ? spellForm(null) : ""}
-      ${groups || '<p class="empty">No spells yet.</p>'}`;
+      ${groups || '<p class="empty">No spells yet.</p>'}
+      ${raceSection(d)}`;
   }
 
   const flash = (text) => {
@@ -262,8 +292,27 @@ export function mountBook(root, store, { canEdit = true, library = null, onCast 
         if (!s.max) delete d.slots[l];
       });
     } else if (act === "longrest") {
-      store.mutate((d) => { for (const k in d.slots) d.slots[k].used = 0; });
-      flash("Long rest: all slots restored.");
+      const hadRace = !!raceSpells(store.view.char || {});
+      store.mutate((d) => { for (const k in d.slots) d.slots[k].used = 0; if (d.char) raceRest(d.char, "long"); });
+      flash(hadRace ? "Long rest: all slots and racial spells restored." : "Long rest: all slots restored.");
+    } else if (act === "rpip" || act === "rcast") {
+      const key = b.closest("[data-rsp]")?.dataset.rsp, rm = raceSpells(store.view.char || {}), s = rm?.list.find((x) => x.key === key && x.name);
+      if (!s) return;
+      if (act === "rpip") { store.mutate((d) => { useRaceSpell(d.char, key, b.dataset.avail === "1" ? 1 : -1); }); return; }
+      if (onCast) {   // the page chooses targets and rolls it; the server uses the racial use (or a slot)
+        onCast({ id: `race:${s.key}`, name: s.name, level: s.level, race: true, dc: rm.dc, atk: rm.atk, mod: rm.mod,
+          free: s.max === Infinity ? null : { left: s.left, castAt: s.castAt, slots: rm.slots, per: racePerText(s) } });
+        return;
+      }
+      if (s.left > 0) {
+        store.mutate((d) => { useRaceSpell(d.char, key, 1); });
+        flash(`Cast ${s.name} with your racial magic. ${s.left - 1 ? `${s.left - 1} left` : "None left"} until ${s.per === "short" ? "a short or long rest" : "a long rest"}.`);
+        return;
+      }
+      const lv = rm.slots ? [1, 2, 3, 4, 5, 6, 7, 8, 9].find((l) => l >= s.level && store.view.slots[l] && store.view.slots[l].used < store.view.slots[l].max) : null;
+      if (!lv) { flash(`No uses of ${s.name} left: ${s.per === "short" ? "a short or long rest" : "a long rest"} brings it back.`); return; }
+      store.mutate((d) => { d.slots[lv].used += 1; });
+      flash(`Cast ${s.name} with a level ${lv} spell slot (no racial uses left).`);
     } else if (act === "editslots") {
       editSlots = !editSlots;
       render(true);

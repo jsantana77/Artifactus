@@ -7,7 +7,7 @@
 
    The draft is kept in the browser while it's being made, so closing the window and coming back picks up where it left off.
    The descriptions are short summaries in our own words, not the books' text. */
-import { RACES, ABK, ABIL_NAMES as AN, SKILL_NAMES as SN, raceById, applyRace, setPick, asiText, speedText } from "./races.js";
+import { RACES, ABK, ABIL_NAMES as AN, SKILL_NAMES as SN, raceById, applyRace, setPick, asiText, speedText, flexAsi } from "./races.js";
 import { FEATS, featById, addFeat, setFeatPick } from "./feats.js";
 import { setClasses, classList, hitDiceText } from "./multiclass.js";
 import { classInfo, slotsFor } from "./levelup.js";
@@ -204,6 +204,9 @@ export function blankDraft() {
 const guide = (w) => CLASS_GUIDE[w.cls] || null;
 export const prioOf = (w) => { const g = guide(w); if (!g) return [...ABK]; return (g.styles?.find((s) => s.id === w.style) || null)?.prio || g.prio; };
 const raceOf = (w) => raceById(w.race);
+/* The races for these rules: the rules' own, then the newer books' (which work with either; the 2024 species replace a few). */
+const racesFor = (w) => RACES.filter((r) => r.group === (w.rules === "2014" ? "2014" : "2024") || (r.group === "more" && !(w.rules === "2024" && r.not24)));
+const isFlex = (r) => r?.choices.some((ch) => ch.kind === "flex");
 const bgList = (w) => BACKGROUNDS[w.rules === "2014" ? "2014" : "2024"];
 const bgOf = (w) => (w.bg === "custom" ? null : bgList(w).find((b) => b.name === w.bg) || null);
 /* The race's ability bonuses (2014), with its choices. */
@@ -211,7 +214,10 @@ export function raceAsi(w) {
   const e = raceOf(w), out = {};
   if (!e) return out;
   for (const [k, n] of Object.entries(e.asi || {})) out[k] = (out[k] || 0) + n;
-  for (const ch of e.choices) if (ch.kind === "abil") for (const k of [...new Set(asList(w.racePicks[ch.key]))].slice(0, ch.count)) if (ABK.includes(k) && !ch.not.includes(k)) out[k] = (out[k] || 0) + ch.each;
+  for (const ch of e.choices) {
+    if (ch.kind === "abil") for (const k of [...new Set(asList(w.racePicks[ch.key]))].slice(0, ch.count)) if (ABK.includes(k) && !ch.not.includes(k)) out[k] = (out[k] || 0) + ch.each;
+    if (ch.kind === "flex" && w.rules === "2014") for (const [k, n] of Object.entries(flexAsi(w.racePicks[ch.key]))) out[k] = (out[k] || 0) + n;
+  }
   return out;
 }
 /* The background's ability bonuses (2024): +2 and +1, or +1, +1 and +1. */
@@ -336,7 +342,13 @@ export function stepProblem(w, id) {
       if (!e) return `Choose a ${w.rules === "2024" ? "species" : "race"}.`;
       for (const ch of e.choices) {
         const v = w.racePicks[ch.key];
-        if (ch.kind === "opt" && !v) return `Choose: ${ch.label}.`;
+        if (ch.kind === "flex") {
+          if (w.rules !== "2014") continue;   // (2024: the background gives them)
+          const a = asList(v), want = a[0] === "21" ? 2 : a[0] === "111" ? 3 : 0, got = new Set(a.slice(1, 1 + want).filter(Boolean));
+          if (!want || got.size < want) return "Choose your ability bonuses.";
+          continue;
+        }
+        if (ch.kind === "opt" && !v && !ch.none) return `Choose: ${ch.label}.`;
         if (ch.kind === "abil" && new Set(asList(v).filter(Boolean)).size < ch.count) return `Choose: ${ch.label}.`;
         if (ch.kind === "skill" && !/skip/i.test(ch.label) && new Set(asList(v).filter(Boolean)).size < ch.count) return `Choose: ${ch.label}.`;
       }
@@ -381,6 +393,7 @@ export function applyDraft(doc, c, w, { hpPlan = null } = {}) {
   applyRace(c, w.race);
   for (const ch of e?.choices || []) {
     const v = w.racePicks[ch.key];
+    if (ch.kind === "flex" && w.rules !== "2014") continue;
     if (ch.kind === "opt") { if (v) setPick(c, ch.key, 0, v); }
     else asList(v).forEach((x, i) => setPick(c, ch.key, i, x || ""));
   }
@@ -484,27 +497,42 @@ export function openCreator({ doc = document, store, charOf, hpPlan = null, key 
         </section>` : ""}`;
     },
     race() {
-      const list = RACES.filter((r) => r.group === (w.rules === "2014" ? "2014" : "2024")), e = raceOf(w), p = prioOf(w), word = w.rules === "2024" ? "species" : "race";
+      const e = raceOf(w), p = prioOf(w), word = w.rules === "2024" ? "species" : "race";
       const fit = (r) => {
-        if (w.rules === "2024") return "";
+        if (w.rules === "2024" || isFlex(r)) return "";
         if (r.choices.some((ch) => ch.kind === "abil")) return '<em class="fit ok">Flexible: fits any class</em>';
         const a = r.asi || {};
         if ((a[p[0]] || 0) >= 2 || ((a[p[0]] || 0) >= 1 && (a[p[1]] || 0) >= 1)) return `<em class="fit great">Great fit for a ${w.cls.toLowerCase()}</em>`;
         if ((a[p[0]] || 0) >= 1 || (a[p[1]] || 0) >= 2) return '<em class="fit ok">Good fit</em>';
         return "";
       };
-      const sorted = [...list].sort((a, b) => (fit(b) ? (fit(b).includes("great") ? 2 : 1) : 0) - (fit(a) ? (fit(a).includes("great") ? 2 : 1) : 0));
+      const rank = (r) => { const f = fit(r); return f.includes("great") ? 2 : f ? 1 : 0; };
+      const cardOf = (r) => card(`data-race="${r.id}" data-name="${esc((r.name + " " + r.src).toLowerCase())}"`, w.race === r.id,
+        `<b>${esc(r.name)}</b>${fit(r)}<small>${[isFlex(r) ? (w.rules === "2014" ? "Bonuses: your choice" : "") : asiText(r.asi || {}), r.size !== "Medium" ? r.size : "", speedText(r.speed), r.dv ? `darkvision ${r.dv} ft` : ""].filter(Boolean).map(esc).join(" · ")}</small><small class="src">${esc(r.src)}</small>`);
+      const all = racesFor(w), own = all.filter((r) => r.group !== "more"), later = all.filter((r) => r.group === "more");
+      const flexUI = (ch) => {
+        if (w.rules !== "2014") return `<p class="hint">These books give ability bonuses too, but with the 2024 rules your background gives them instead, so there's nothing to choose here.</p>`;
+        const cur = asList(w.racePicks[ch.key]), mode = cur[0] || "", n = mode === "21" ? 2 : mode === "111" ? 3 : 0;
+        return `<div class="crrow"><span>Ability bonuses${e.book ? ` <small>(the original book gave ${esc(e.book)})</small>` : ""}</span><div class="crsel">
+            <div class="seg mini" role="group" aria-label="How to split the bonuses"><button type="button" data-flexmode="21" aria-pressed="${mode === "21"}">+2 and +1</button><button type="button" data-flexmode="111" aria-pressed="${mode === "111"}">+1, +1 and +1</button></div>
+            ${Array.from({ length: n }, (_, i) => `<label class="crmini"><span>${mode === "21" ? (i === 0 ? "+2 to" : "+1 to") : "+1 to"}</span>${abilSelect(`data-rp="${ch.key}" data-i="${i + 1}"`, cur[i + 1] || "", ABK)}</label>`).join("")}
+            <button type="button" class="btn small ghost" data-cr="racesuggest" data-k="${ch.key}">Suggest for my ${esc(w.cls.toLowerCase())}</button></div></div>`;
+      };
       return `<p class="crlead">${w.rules === "2024"
           ? "Your species gives you traits like darkvision, a breath weapon or extra luck. In the 2024 rules your ability bonuses come from your background instead, so any species works with any class: pick the one you'd enjoy playing."
-          : `Your race raises two or three ability scores and gives you traits like darkvision. Races that raise the abilities a ${w.cls.toLowerCase()} needs are marked, but any race can work.`}</p>
-        <input type="search" data-racesearch placeholder="Search ${word === "species" ? "species" : "races"}" aria-label="Search ${word}">
-        <div class="crcards">${sorted.map((r) => card(`data-race="${r.id}" data-name="${esc(r.name.toLowerCase())}"`, w.race === r.id,
-          `<b>${esc(r.name)}</b>${fit(r)}<small>${[asiText(r.asi || {}), r.size !== "Medium" ? r.size : "", speedText(r.speed), r.dv ? `darkvision ${r.dv} ft` : ""].filter(Boolean).map(esc).join(" · ")}</small><small class="src">${esc(r.src)}</small>`)).join("")}</div>
-        ${e ? `<section class="crdetail"><h3>${esc(e.name)}</h3>
+          : `Your race raises two or three ability scores and gives you traits like darkvision. Races that raise the abilities a ${w.cls.toLowerCase()} needs are marked, but any race can work. Races from the newer books let you choose where their bonuses go.`}</p>
+        <input type="search" data-racesearch placeholder="Search ${word === "species" ? "species" : "races"} (or a book)" aria-label="Search ${word}">
+        <h4>${w.rules === "2024" ? "From the 2024 Player's Handbook" : "From the Player's Handbook, Volo's and others"}</h4>
+        <div class="crcards">${[...own].sort((a, b) => rank(b) - rank(a)).map(cardOf).join("")}</div>
+        <h4>From other books: Monsters of the Multiverse, Ravenloft, Spelljammer, Ravnica and more</h4>
+        <div class="crcards">${later.map(cardOf).join("")}</div>
+        ${e ? `<section class="crdetail"><h3>${esc(e.name)} <small>${esc(e.src)}</small></h3>
           <ul class="crtraits">${e.traits.map(([n, t]) => `<li><b>${esc(n)}.</b> ${esc(t)}</li>`).join("")}</ul>
+          ${e.size === "Medium or Small" ? '<p class="hint">You can be Medium or Small: your choice, just for how you look.</p>' : ""}
           ${e.choices.length ? `<h4>Your choices</h4>${e.choices.map((ch) => {
+            if (ch.kind === "flex") return flexUI(ch);
             const cur = w.racePicks[ch.key];
-            if (ch.kind === "opt") return `<label class="crrow"><span>${esc(ch.label)}</span><select data-rp="${ch.key}" data-i="0"><option value="">Choose…</option>${ch.options.map((o) => `<option value="${o.id}" ${cur === o.id ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select></label>`;
+            if (ch.kind === "opt") return `<label class="crrow"><span>${esc(ch.label)}</span><select data-rp="${ch.key}" data-i="0"><option value="">${esc(ch.none || "Choose…")}</option>${ch.options.map((o) => `<option value="${o.id}" ${cur === o.id ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select></label>`;
             const from = ch.kind === "abil" ? ABK.filter((k) => !ch.not.includes(k)) : ch.from || SKILLS;
             return `<div class="crrow"><span>${esc(ch.label)}${ch.count > 1 ? ` (choose ${ch.count})` : ""}</span><div class="crsel">${Array.from({ length: ch.count }, (_, i) => ch.kind === "abil"
               ? abilSelect(`data-rp="${ch.key}" data-i="${i}"`, asList(cur)[i] || "", from) : skillSelect(`data-rp="${ch.key}" data-i="${i}"`, asList(cur)[i] || "", from)).join("")}
@@ -749,9 +777,15 @@ export function openCreator({ doc = document, store, charOf, hpPlan = null, key 
     if (d.bonusmode) { w.bonusMode = d.bonusmode; w.bonus = []; redraw(); return; }
     if (d.cr === "bonussuggest") { w.bonus = suggestBonus(w); redraw(); return; }
     if (d.cr === "bgabilsuggest") { w.bgCustom.abil = prioOf(w).slice(0, 3); redraw(); return; }
+    if (d.flexmode) { const cur = asList(w.racePicks.asi); w.racePicks.asi = [d.flexmode, ...(cur[0] === d.flexmode ? cur.slice(1) : [])]; redraw(); return; }
     if (d.cr === "racesuggest") {
       const e2 = raceOf(w), ch = e2?.choices.find((x) => x.key === d.k);
       if (!ch) return;
+      if (ch.kind === "flex") {   // +2 where the class needs it most, +1 to the next (or the three it needs most)
+        const p = prioOf(w), mode = asList(w.racePicks[ch.key])[0] === "111" ? "111" : "21";
+        w.racePicks[ch.key] = [mode, ...p.slice(0, mode === "21" ? 2 : 3)];
+        redraw(); return;
+      }
       const fixed = e2.asi || {};
       w.racePicks[ch.key] = prioOf(w).filter((k) => !ch.not.includes(k) && !fixed[k]).slice(0, ch.count);
       redraw(); return;

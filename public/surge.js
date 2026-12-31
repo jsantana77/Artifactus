@@ -124,11 +124,13 @@ export function rangeProblems(t) {
 /* ---------- who surges, and how ---------- */
 export const wildLevel = (c) => classList(c).find((e) => e.cls === "Sorcerer" && /wild magic/i.test(e.sub || ""))?.level || 0;
 export const isWildSorcerer = (c) => wildLevel(c) > 0;
-/* "2014" or "2024": the campaign's choice, or the character's own (a 2024 species means the 2024 rules). */
+/* "2014" or "2024": the campaign's choice, or the character's own: a 2024 species, or a 2024 feat (every 2024 background gives one),
+   means the 2024 rules. (A species from the newer books works with either, so it says nothing by itself.) */
 export function wildRule(c, rules) {
   const pick = rules?.wild?.ed;
   if (pick === "2014" || pick === "2024") return pick;
-  return /^s24-/.test(String(c?.race?.id || "")) ? "2024" : "2014";
+  if (/^s24-/.test(String(c?.race?.id || ""))) return "2024";
+  return (Array.isArray(c?.feats) ? c.feats : []).some((f) => /^(o24|g24)-/.test(String(f?.fid || ""))) ? "2024" : "2014";
 }
 /* A spell counts as a sorcerer spell if the library says sorcerers have it, or (not knowing) if they're a sorcerer at all. */
 export function sorcererSpell(entry, c) {

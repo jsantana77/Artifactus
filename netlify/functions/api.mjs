@@ -77,7 +77,7 @@
 // Players' results and the combat log look the same either way; only the DM's own record says so.
 // A DM proves who they are with either the table PIN or "acct:<token>" in the x-pin header; the token only
 // works for tables the account owns. Player requests for a locked character carry the header x-player.
-import { raceById, effAbilities } from "../../public/races.js";
+import { raceById, effAbilities, raceSpells, racePerText, useRaceSpell } from "../../public/races.js";
 import { cleanLyc, lycAttacks, lycLimits } from "../../public/lycan.js";
 import { cleanGearList, gearAttack, weaponOf } from "../../public/gear.js";
 import { ridersFor, smiteDice } from "../../public/riders.js";
@@ -237,7 +237,9 @@ function cleanRace(r) {
   const custom = {};
   if (id === "custom") for (const k of ABIL) { const n = num(r?.custom?.[k], -10, 10, 0); if (n) custom[k] = n; }
   const hb = cleanHb(r?.hb);
-  return { id, picks, custom, ...(hb ? { hb } : {}) };
+  const used = {};   // racial spells cast since the last rest
+  if (known?.spells && r?.used && typeof r.used === "object") for (const [k, v] of Object.entries(r.used).slice(0, 12)) { const n = num(v, 0, 20, 0); if (/^[a-z-]{1,30}$/.test(k) && n) used[k] = n; }
+  return { id, picks, custom, used, ...(hb ? { hb } : {}) };
 }
 
 function cleanChar(c) {
@@ -1431,7 +1433,7 @@ export default async (req) => {
       const mode = b.mode === "adv" || b.mode === "dis" ? b.mode : "normal";
       const bestiary = readBestiary(await store.get(`bestiary/${room}`, { type: "json" }));
       const creatureOf = (e) => (e.cid ? bestiary.creatures.find((c) => c.id === e.cid) : null);
-      let action, casterLevel = 1, slotUsed = null, sheetBox = null, smiteLv = 0, riderBox = null, castEntry = null;
+      let action, casterLevel = 1, slotUsed = null, sheetBox = null, smiteLv = 0, riderBox = null, castEntry = null, raceUse = null;
       const spellFor = async (name, level) => { const entry = await spellEntry(store, room, req, name); return { entry, profile: classifySpell(entry || { name, level, desc: "" }) }; };
 
       if (actorEnt.type === "pc") {
@@ -1464,6 +1466,26 @@ export default async (req) => {
           const sm = Math.round(Number(b.smite)) || 0, sl = sheet.slots?.[sm];
           if (sm >= 1 && sm <= 9 && avail.some((r) => r.slot) && sl && sl.max - sl.used > 0) { smiteLv = sm; action.onHit.push({ dice: smiteDice(sm), type: "radiant", label: "Divine Smite", vs: { kinds: ["undead", "fiend"], dice: "1d8", label: "Smite against undead or a fiend" } }); }
           riderBox = { key, raw, sheet };
+        } else if (b.kind === "spell" && /^race:/.test(String(b.ref || ""))) {   // a spell from their race: its own ability, and its own uses (or a slot, by the newer rules)
+          const rm = raceSpells(sheet.char), rs = rm?.list.find((x) => x.name && x.key === String(b.ref).slice(5));
+          if (!rs) return fail(400, "That racial spell isn't on the character sheet.");
+          if (!rs.ready) return fail(409, `${rs.name} comes at character level ${rs.at}.`);
+          const { entry: spEntry, profile } = await spellFor(rs.name, rs.level);
+          castEntry = spEntry;
+          action = { type: "spell", name: rs.name, level: rs.level, profile, dc: rm.dc, atk: rm.atk, spellMod: rm.mod };
+          casterLevel = pc.level;
+          if (rs.level > 0 && rs.max !== Infinity) {
+            const want = Math.round(Number(b.slot)) || 0;
+            if (want > 0) {
+              if (!rm.slots) return fail(409, `${rs.name} can't be cast with a spell slot: it's ${racePerText(rs)}.`);
+              const lv = Math.min(9, Math.max(rs.level, want)), slot = sheet.slots[lv];
+              if (!slot || slot.used >= slot.max) return fail(409, `No spell slots of level ${lv} left.`);
+              slotUsed = lv;
+            } else {
+              if (rs.left <= 0) return fail(409, `No uses of ${rs.name} left: it's ${racePerText(rs)}.`);
+              raceUse = rs;
+            }
+          }
         } else if (b.kind === "spell") {
           const sp = sheet.spells.find((x) => x.id === cleanId(b.ref)) || sheet.spells.find((x) => x.name.toLowerCase() === String(b.ref || "").toLowerCase());
           if (!sp) return fail(400, "That spell isn't on the character sheet.");
@@ -1505,15 +1527,17 @@ export default async (req) => {
       // the DM's quiet dice: "works" (attacks hit, targets fail their saves) or "fails" (the reverse), for one DM account
       const rig = (b.rig === "works" || b.rig === "fails") && dm && (await mayRig()) ? b.rig : "";
       const steer = rig === "works" ? { atk: "hit", sv: "fail" } : rig === "fails" ? { atk: "miss", sv: "save" } : null;
-      const res = resolveAction({ actor: { id: actorEnt.id, name: actorEnt.name }, action, targets, rng: serverRng, mode, slot: slotUsed, casterLevel, steer });
+      const res = resolveAction({ actor: { id: actorEnt.id, name: actorEnt.name }, action, targets, rng: serverRng, mode, slot: slotUsed || (raceUse ? raceUse.castAt : null), casterLevel, steer });
+      if (raceUse) res.slot = null;   // (cast with racial magic, at its own level: no slot spent)
       res.kind = b.kind;
       if (rig) res.rigged = rig;   // (on the DM's own record only: players' copies and the combat log don't carry it)
-      if (slotUsed && sheetBox) {   // spend the slot
+      if ((slotUsed || raceUse) && sheetBox) {   // spend the slot, or the racial spell's use
         const sh = sheetBox.sheet;
-        sh.slots[slotUsed].used += 1;
+        if (slotUsed) sh.slots[slotUsed].used += 1;
+        if (raceUse) { useRaceSpell(sh.char, raceUse.key, 1); res.notes.push(`Cast with racial magic: ${raceUse.left - 1 ? `${raceUse.left - 1} use${raceUse.left - 1 === 1 ? "" : "s"}` : "no uses"} left until ${raceUse.per === "short" ? "a short or long rest" : "a long rest"}.`); }
         const out = { ...cleanSheet(sh), rev: (sheetBox.sheet.rev || 0) + 1 };
         await store.setJSON(sheetBox.key, sheetBox.raw?.name ? { ...out, name: sheetBox.raw.name } : out);
-        res.slotLeft = sh.slots[slotUsed].max - sh.slots[slotUsed].used;
+        if (slotUsed) res.slotLeft = sh.slots[slotUsed].max - sh.slots[slotUsed].used;
       }
       const landed = res.shots.some((s) => s.outcome === "hit" || s.outcome === "crit");
       if (riderBox && landed && (smiteLv || (action.onHit || []).some((x) => x.spend === "sup"))) {   // a smite's slot, a superiority die: spent only on a hit

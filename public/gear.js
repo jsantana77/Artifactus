@@ -12,7 +12,7 @@ import { subclassEffects } from "./subeffects.js";
              extra [{ dice, type }], abil ("" = automatic), prof, atkMisc, dmgMisc,
      shield and focus: equipped, focusDc (a magic focus's bonus also raises the spell save DC) }
    `from` is the inventory item it came from, when the DM gave it. */
-import { effAbilities, ABK } from "./races.js";
+import { effAbilities, ABK, raceView } from "./races.js";
 import { lycAc } from "./lycan.js";
 
 export const DTYPES = ["acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison", "psychic", "radiant", "slashing", "thunder"];
@@ -196,45 +196,56 @@ export function gearEffects(c) {
 }
 
 /* Armor class, worked out: the best of the armor they have equipped (its AC, Dexterity up to its limit, its magic) or, without
-   armor, 10 + Dexterity, Unarmored Defense or Draconic Resilience; then an equipped shield and the Defense fighting style.
-   It's used when the sheet's AC is set to work itself out: on its own as soon as armor is equipped, unless the player chose to
-   type their AC (combat.acMode "typed"), or always if they chose "auto". Returns { ac, auto, computed, parts, notes, canAuto }. */
+   armor, 10 + Dexterity, Unarmored Defense, Draconic Resilience or the race's natural armor; then an equipped shield, the Defense
+   fighting style and a race's own bonus. Natural armor counts like armor (the better of the two is used, as the books say), and a
+   tortle's shell is 17 whatever they wear. It's used when the sheet's AC is set to work itself out: on its own as soon as armor is
+   equipped or the race has natural armor, unless the player chose to type their AC (combat.acMode "typed"), or always if they chose
+   "auto". Returns { ac, auto, computed, parts, notes, canAuto, armor, lyc, nat }. */
+const sgn = (n) => `${n >= 0 ? "+" : "−"}${Math.abs(n)}`;
 export function acOf(c) {
   const ab = effAbilities(c), dex = modOf(ab.dex), fx = gearEffects(c), cx = classEffects(c), sx = subclassEffects(c), ft = featTotals(c);
-  const worn = (c?.gear || []).filter((g) => g.kind === "armor" && g.equipped !== false && hbActive(g) && ARM[g.base]);
+  const rv = raceView(c), rn = rv?.e?.nat || null, rBonus = Number(rv?.e?.acBonus) || 0;
+  let worn = (c?.gear || []).filter((g) => g.kind === "armor" && g.equipped !== false && hbActive(g) && ARM[g.base]);
   const shield = fx.ac > 0;
+  const parts = [], notes = [];
+  if (rn?.shell && worn.length) { notes.push(`${rv.name}: armor gives you no benefit, so your shell's 17 is used (a shield still adds).`); worn = []; }
   let best = null;
   for (const g of worn) {
     const a = ARM[g.base], d = a.dex === "full" ? dex : a.dex === "max2" ? Math.min(2, dex) : 0, m = Number(g.magic) || 0;
     const v = a.ac + d + m;
     if (!best || v > best.v) best = { v, g, a, d, m };
   }
-  const parts = [], notes = [];
+  const natOpt = rn ? (() => { const m = rn.add ? modOf(ab[rn.add]) : 0; return { v: rn.base + m, p: [`${rn.base} ${rn.name}`, ...(rn.add ? [`${sgn(m)} ${rn.add === "con" ? "Con" : "Dex"}`] : [])] }; })() : null;
+  const armored = best ? best.v + (ft.defense ? 1 : 0) : -Infinity;
   let base;
-  if (best) {
-    base = best.v;
+  if (best && !(natOpt && natOpt.v > armored)) {
+    base = armored;
     parts.push(`${best.a.ac} ${best.a.name}`);
-    if (best.d) parts.push(`${best.d > 0 ? "+" : "−"}${Math.abs(best.d)} Dex${best.a.dex === "max2" && dex > 2 ? " (max 2)" : ""}`);
+    if (best.d) parts.push(`${sgn(best.d)} Dex${best.a.dex === "max2" && dex > 2 ? " (max 2)" : ""}`);
     if (best.m) parts.push(`+${best.m} magic`);
-    if (ft.defense) { base += 1; parts.push("+1 Defense"); }
+    if (ft.defense) parts.push("+1 Defense");
     if (!best.g.light && best.a.str && (Number(ab.str) || 10) < best.a.str) notes.push(`${best.g.name} needs Strength ${best.a.str}: your speed drops by 10 ft.`);
     if (!best.g.light && best.a.stealth) notes.push(`${best.g.name}: disadvantage on Stealth checks.`);
   } else {
-    const opts = [{ v: 10 + dex, p: ["10 base", `${dex >= 0 ? "+" : "−"}${Math.abs(dex)} Dex`] }];
-    if (cx.unarmored && !(cx.unarmored === "wis" && shield)) { const m2 = modOf(ab[cx.unarmored]); opts.push({ v: 10 + dex + m2, p: ["10 Unarmored Defense", `${dex >= 0 ? "+" : "−"}${Math.abs(dex)} Dex`, `${m2 >= 0 ? "+" : "−"}${Math.abs(m2)} ${cx.unarmored === "wis" ? "Wis" : "Con"}`] }); }
-    if (sx.unarmored) opts.push({ v: 13 + dex, p: ["13 Draconic Resilience", `${dex >= 0 ? "+" : "−"}${Math.abs(dex)} Dex`] });
+    const opts = best ? [] : [{ v: 10 + dex, p: ["10 base", `${sgn(dex)} Dex`] }];
+    if (!best && cx.unarmored && !(cx.unarmored === "wis" && shield)) { const m2 = modOf(ab[cx.unarmored]); opts.push({ v: 10 + dex + m2, p: ["10 Unarmored Defense", `${sgn(dex)} Dex`, `${sgn(m2)} ${cx.unarmored === "wis" ? "Wis" : "Con"}`] }); }
+    if (!best && sx.unarmored) opts.push({ v: 13 + dex, p: ["13 Draconic Resilience", `${sgn(dex)} Dex`] });
+    if (natOpt) opts.push(natOpt);
     const o = opts.sort((x, y) => y.v - x.v)[0];
     base = o.v;
     parts.push(...o.p);
+    if (best) notes.push(`Your ${rn.name.toLowerCase()} (${natOpt.v}) beats your ${best.g.name} (${armored}), so it's used.`);
   }
+  if (rBonus) { base += rBonus; parts.push(`+${rBonus} ${rv.e.acFrom || "race"}`); }
   const ly = lycAc(c);   // lycanthropy: a form's natural armor (+1 in wolf or hybrid form, say)
   const computed = base + fx.ac + ly.ac;
   if (fx.ac) parts.push(`+${fx.ac} ${fx.acFrom}`);
-  if (ly.ac) parts.push(`${ly.ac > 0 ? "+" : "−"}${Math.abs(ly.ac)} ${ly.from}`);
+  if (ly.ac) parts.push(`${sgn(ly.ac)} ${ly.from}`);
   const mode = c?.combat?.acMode || "";
-  const auto = mode === "auto" || (mode !== "typed" && !!best);
+  const auto = mode === "auto" || (mode !== "typed" && (!!best || !!rn || !!rBonus));
   const typed = (Number(c?.combat?.ac) || 0) + fx.ac + ly.ac;
-  return { ac: auto ? computed : typed, auto, computed, typed, parts, notes, canAuto: true, armor: best ? best.g.name : "", lyc: ly };
+  return { ac: auto ? computed : typed, auto, computed, typed, parts, notes, canAuto: true, armor: best ? best.g.name : "", lyc: ly,
+    nat: natOpt ? { v: natOpt.v + rBonus, name: rn.name } : rBonus ? { v: 0, bonus: rBonus, name: rv.e.acFrom } : null };
 }
 
 /* One line for an inventory list or a card. */
