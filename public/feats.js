@@ -200,7 +200,7 @@ export const FEATS = [];
     const line = raw.trim();
     if (!line) continue;
     if (line.startsWith("# ")) { const [id, label] = line.slice(2).split(" | "); g = { id: id.trim(), label: label.trim() }; FEAT_GROUPS.push(g); continue; }
-    const [name, text, fxs = ""] = line.split(" | ").map((s) => s.trim());
+    const [name, text, fxs = ""] = line.replace(/\s*\|$/, "").split(" | ").map((s) => s.trim());   // (a line ending "|" has no effects)
     const f = { id: `${g.id}-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`, group: g.id, groupLabel: g.label, name, text,
       fixed: {}, choices: [], init: 0, initProf: false, speed: 0, passive: 0, hp: 0, hpfix: 0, save: false, allSkills: false, archery: false, epic: false, repeat: false };
     for (const tok of fxs.split(/\s+/).filter(Boolean)) {

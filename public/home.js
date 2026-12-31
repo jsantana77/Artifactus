@@ -1,3 +1,4 @@
+import { askHowToCreate } from "./creator.js";
 import { call, esc, getAccount, setAccount, clearAccount } from "./common.js";
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -297,9 +298,12 @@ $("#list").addEventListener("click", async (e) => {
 $("#newChar").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("#newCharErr").textContent = "";
+  if (!$("#newCharName").value.trim()) { $("#newCharErr").textContent = "Give your character a name first."; $("#newCharName").focus(); return; }
+  const how = await askHowToCreate(document);   // step by step with help, or a blank sheet
+  if (!how) return;
   try {
     const r = await api("account/characters", { method: "POST", body: { name: $("#newCharName").value } });
-    location.href = `character.html?id=${encodeURIComponent(r.id)}`;
+    location.href = `character.html?id=${encodeURIComponent(r.id)}${how === "guided" ? "&guide=1" : ""}`;
   } catch (err) {
     $("#newCharErr").textContent = err.message;
   }

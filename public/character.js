@@ -64,6 +64,11 @@ store.subscribe(() => {
   if (store.status === "auth") { clearAccount(); location.replace("/"); }
 });
 store.load();
+/* Arriving from "Step by step, with help" on the home page: open the guide once the sheet has loaded. */
+if (new URLSearchParams(location.search).get("guide") === "1") {
+  history.replaceState(null, "", `character.html?id=${encodeURIComponent(id)}`);   // (a reload shouldn't open it again)
+  const off = store.subscribe(() => { if (store.loaded) { off(); queueMicrotask(() => charApi.openGuide()); } });
+}
 window.addEventListener("beforeunload", (e) => { if (store.ops.length || store.saving) { e.preventDefault(); e.returnValue = ""; } });
 
 /* ----- tabs ----- */

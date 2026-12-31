@@ -16,6 +16,7 @@ import { esc, uid } from "./common.js";
 import { rand, rollExpr, describe, riggedD20 } from "./dice.js";
 import { shrinkPortrait, blobToDataUrl, openCharacterDoc } from "./chardoc.js";
 import { lycOf, lycSheetHTML, lycAttacks, lycSpeed, lycLimits } from "./lycan.js";
+import { openCreator } from "./creator.js";
 
 /* Character sheet (5th edition layout). Everything is saved through the same SheetStore as the
    spells and notes. Modifiers, saves, skills and spell numbers are worked out from what's typed. */
@@ -538,6 +539,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
 
     root.innerHTML = `
       <div class="bookhead"><h3>Character sheet</h3><span class="sync" data-status>${STATUS[store.status]}</span></div>
+      ${!curse && !String(c.info.class || "").trim() && !c.race?.id ? `<div class="newguide"><p><b>New character?</b> Build it step by step: class, race, background, ability scores, skills and feats, with each choice explained.</p><button type="button" class="btn primary" data-act="guide">Step-by-step setup</button></div>` : ""}
       ${rollbarHTML()}
       ${s0box}
       ${section("basics", "Basics", basics)}
@@ -1040,6 +1042,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
       (async () => { hpMsg = `${note} ${await hp.set(cur, max)}`; refresh(); })();
       return;
     }
+    if (act === "guide") { openGuide(); return; }
     if (act === "abroll" || act === "abarray") {
       if (act === "abroll") {
         const vals = Array.from({ length: 6 }, () => { const d = [rand(6), rand(6), rand(6), rand(6)].sort((x, y) => y - x); return { v: d[0] + d[1] + d[2], detail: `${d.slice(0, 3).join("+")} (dropped ${d[3]})` }; });
@@ -1227,7 +1230,13 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
   }
   store.subscribe(() => { queueMicrotask(showPortrait); });
 
+  /* The step-by-step character creation (creator.js): it fills in this sheet when it's finished. */
+  function openGuide() {
+    openCreator({ doc: root.ownerDocument, store, charOf, hpPlan, name: () => (typeof name === "function" ? name() : name) || "",
+      onDone: (msg) => { open.add("abilities"); open.add("skills"); open.add("feats"); render(true); tell(msg); } });
+  }
+
   render(true);
   showPortrait();
-  return { refresh, redraw: () => render() };
+  return { refresh, redraw: () => render(), openGuide };
 }
