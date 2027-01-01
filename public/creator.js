@@ -205,7 +205,7 @@ const guide = (w) => CLASS_GUIDE[w.cls] || null;
 export const prioOf = (w) => { const g = guide(w); if (!g) return [...ABK]; return (g.styles?.find((s) => s.id === w.style) || null)?.prio || g.prio; };
 const raceOf = (w) => raceById(w.race);
 /* The races for these rules: the rules' own, then the newer books' (which work with either; the 2024 species replace a few). */
-const racesFor = (w) => RACES.filter((r) => r.group === (w.rules === "2014" ? "2014" : "2024") || (r.group === "more" && !(w.rules === "2024" && r.not24)));
+const racesFor = (w) => RACES.filter((r) => r.group === (w.rules === "2014" ? "2014" : "2024") || r.group === "home" || (r.group === "more" && !(w.rules === "2024" && r.not24)));
 const isFlex = (r) => r?.choices.some((ch) => ch.kind === "flex");
 const bgList = (w) => BACKGROUNDS[w.rules === "2014" ? "2014" : "2024"];
 const bgOf = (w) => (w.bg === "custom" ? null : bgList(w).find((b) => b.name === w.bg) || null);
@@ -509,11 +509,11 @@ export function openCreator({ doc = document, store, charOf, hpPlan = null, key 
       const rank = (r) => { const f = fit(r); return f.includes("great") ? 2 : f ? 1 : 0; };
       const cardOf = (r) => card(`data-race="${r.id}" data-name="${esc((r.name + " " + r.src).toLowerCase())}"`, w.race === r.id,
         `<b>${esc(r.name)}</b>${fit(r)}<small>${[isFlex(r) ? (w.rules === "2014" ? "Bonuses: your choice" : "") : asiText(r.asi || {}), r.size !== "Medium" ? r.size : "", speedText(r.speed), r.dv ? `darkvision ${r.dv} ft` : ""].filter(Boolean).map(esc).join(" · ")}</small><small class="src">${esc(r.src)}</small>`);
-      const all = racesFor(w), own = all.filter((r) => r.group !== "more"), later = all.filter((r) => r.group === "more");
+      const all = racesFor(w), own = all.filter((r) => r.group === "2014" || r.group === "2024"), later = all.filter((r) => r.group === "more"), home = all.filter((r) => r.group === "home");
       const flexUI = (ch) => {
-        if (w.rules !== "2014") return `<p class="hint">These books give ability bonuses too, but with the 2024 rules your background gives them instead, so there's nothing to choose here.</p>`;
+        if (w.rules !== "2014") return `<p class="hint">Races from outside the 2024 book give ability bonuses too, but with the 2024 rules your background gives them instead, so there's nothing to choose here.</p>`;
         const cur = asList(w.racePicks[ch.key]), mode = cur[0] || "", n = mode === "21" ? 2 : mode === "111" ? 3 : 0;
-        return `<div class="crrow"><span>Ability bonuses${e.book ? ` <small>(the original book gave ${esc(e.book)})</small>` : ""}</span><div class="crsel">
+        return `<div class="crrow"><span>Ability bonuses${e.book ? ` <small>(the original book gave ${esc(e.book)})</small>` : e.sug ? ` <small>(suggested for this breed: ${esc(e.sug)})</small>` : ""}</span><div class="crsel">
             <div class="seg mini" role="group" aria-label="How to split the bonuses"><button type="button" data-flexmode="21" aria-pressed="${mode === "21"}">+2 and +1</button><button type="button" data-flexmode="111" aria-pressed="${mode === "111"}">+1, +1 and +1</button></div>
             ${Array.from({ length: n }, (_, i) => `<label class="crmini"><span>${mode === "21" ? (i === 0 ? "+2 to" : "+1 to") : "+1 to"}</span>${abilSelect(`data-rp="${ch.key}" data-i="${i + 1}"`, cur[i + 1] || "", ABK)}</label>`).join("")}
             <button type="button" class="btn small ghost" data-cr="racesuggest" data-k="${ch.key}">Suggest for my ${esc(w.cls.toLowerCase())}</button></div></div>`;
@@ -526,6 +526,8 @@ export function openCreator({ doc = document, store, charOf, hpPlan = null, key 
         <div class="crcards">${[...own].sort((a, b) => rank(b) - rank(a)).map(cardOf).join("")}</div>
         <h4>From other books: Monsters of the Multiverse, Ravenloft, Spelljammer, Ravnica and more</h4>
         <div class="crcards">${later.map(cardOf).join("")}</div>
+        ${home.length ? `<h4>Homebrew: made for DM Table</h4>
+        <div class="crcards">${home.map(cardOf).join("")}</div>` : ""}
         ${e ? `<section class="crdetail"><h3>${esc(e.name)} <small>${esc(e.src)}</small></h3>
           <ul class="crtraits">${e.traits.map(([n, t]) => `<li><b>${esc(n)}.</b> ${esc(t)}</li>`).join("")}</ul>
           ${e.size === "Medium or Small" ? '<p class="hint">You can be Medium or Small: your choice, just for how you look.</p>' : ""}

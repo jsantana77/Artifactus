@@ -226,7 +226,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
         const ab = (i) => `<select data-rc="${ch.key}:${i}" aria-label="${mode === "21" ? (i === 1 ? "+2 to" : "+1 to") : "+1 to"}"><option value="">Choose…</option>${ABK.map((k) => `<option value="${k}" ${cur[i] === k ? "selected" : ""}>${ABIL_NAMES[k]}</option>`).join("")}</select>`;
         return `<label class="cf"><span>${esc(ch.label)}</span><select data-rc="${ch.key}:0"><option value="" ${mode ? "" : "selected"}>None (2024 rules: from your background)</option><option value="21" ${mode === "21" ? "selected" : ""}>+2 and +1</option><option value="111" ${mode === "111" ? "selected" : ""}>+1, +1 and +1</option></select></label>
           ${n ? `<div class="cf flexpicks">${Array.from({ length: n }, (_, j) => `<label class="cf mini"><span>${mode === "21" ? (j === 0 ? "+2 to" : "+1 to") : "+1 to"}</span>${ab(j + 1)}</label>`).join("")}</div>` : ""}
-          ${v.e.book ? `<small class="hint">The original book gave ${esc(v.e.book)}.</small>` : ""}`;
+          ${v.e.book ? `<small class="hint">The original book gave ${esc(v.e.book)}.</small>` : v.e.sug ? `<small class="hint">Suggested for this breed: ${esc(v.e.sug)}.</small>` : ""}`;
       }
       const list = ch.kind === "abil" ? ABK.filter((k) => !ch.not.includes(k)).map((k) => [k, ABIL_NAMES[k]]) : (ch.from || Object.keys(SKILL_NAMES)).map((k) => [k, SKILL_NAMES[k]]);
       return Array.from({ length: ch.count }, (_, i) => `<label class="cf"><span>${esc(ch.label)}${ch.count > 1 ? ` (${i + 1})` : ""}</span><select data-rc="${ch.key}:${i}"><option value="">Choose…</option>${list.map(([k, n]) => `<option value="${k}" ${cur[i] === k ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`).join("");

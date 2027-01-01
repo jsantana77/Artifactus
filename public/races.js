@@ -22,6 +22,7 @@ export const RACE_GROUPS = [
   { id: "2024", label: "Species (2024 rules)" },
   { id: "2014", label: "Races (2014 rules: Player's Handbook, Volo's and others)" },
   { id: "more", label: "More races and species (Monsters of the Multiverse and other books: either rules)" },
+  { id: "home", label: "Homebrew races (made for DM Table: either rules)" },
 ];
 
 /* ---------- the data ---------- */
@@ -369,6 +370,51 @@ more("m-grung", "Grung", "One Grung Above", { book: "+2 Dex, +1 Con", size: "Sma
   T("Poisonous Skin", "A creature that grapples you or touches your skin may be poisoned; you can coat a piercing weapon with your poison."), T("Standing Leap", "Jump 25 ft long or 15 ft high, with or without a run."),
   T("Water Dependency", "Without immersing in water for an hour each day, you gain a level of exhaustion.")] });
 
+/* ===== Homebrew: made for DM Table (not from a book) ===== */
+/* Dogfolk: one race, a breed for each entry. Every breed has darkvision, Keen Nose, Bite and Pack Bond, plus its breed's own traits.
+   The ability bonuses work like the newer books' (chosen: +2 and +1, or +1, +1 and +1; nothing with the 2024 rules, where the
+   background gives them), and `sug` is the spread that suits the breed. */
+const HB = "DM Table homebrew";
+const DOGLANG = "Common, plus one more. You can also get simple ideas across to dogs, wolves, foxes and other canines with barks, whines and posture.";
+const DOG = [
+  T("Keen Nose", "Advantage on Wisdom (Perception) and Wisdom (Survival) checks that rely on smell."),
+  T("Bite", "Unarmed strikes can bite for 1d6 + Str piercing damage."),
+  T("Pack Bond", "Help as a bonus action, proficiency bonus times per long rest."),
+];
+const BREED = {
+  nose: T("Nose for the Hidden", "You know where any creature within 10 ft of you is, even if it's invisible or you're blinded, unless it has hidden its scent."),
+  guard: T("Guardian's Stance", "Reaction when a creature you can see attacks an ally within 5 ft of you: the attack has disadvantage. Proficiency bonus times per long rest."),
+  sprint: T("Coursing Sprint", "Dash as a bonus action, proficiency bonus times per long rest."),
+  herd: T("Herding Bark", "Bonus action: an ally within 30 ft who can hear you can use its reaction to move up to half its speed without provoking opportunity attacks. Proficiency bonus times per long rest."),
+  dogged: T("Dogged", "Advantage on saves against being frightened."),
+  coat: T("Winter Coat", "Resistance to cold damage; freezing weather doesn't trouble you."),
+};
+const dog = (id, breed, o) => add(id, "home", `Dogfolk (${breed})`, HB, { dv: 60, langs: DOGLANG, note: NOTEFLEX, ...o, traits: [...DOG, ...o.traits], choices: [FLEX, ...(o.choices || [])] });
+dog("h-dog-bloodhound", "Bloodhound", { sug: "+2 Wis, +1 Con", skills: ["survival"], traits: [
+  T("Tracker", "Proficiency in Survival. You can follow a trail by smell alone, even one a week old, and you remember any scent you've smelled before."), BREED.nose] });
+dog("h-dog-mastiff", "Mastiff", { sug: "+2 Str, +1 Con", hp: 1, traits: [
+  T("Stout", "+1 hit point per level."), BREED.guard, T("Powerful Build", "You count as one size larger for carrying, pushing, dragging and lifting.")] });
+dog("h-dog-greyhound", "Greyhound", { sug: "+2 Dex, +1 Wis", speed: 40, traits: [T("Fleet", "Your walking speed is 40 ft."), BREED.sprint] });
+dog("h-dog-shepherd", "Shepherd", { sug: "+2 Wis, +1 Int", skills: ["animal", "insight"], traits: [
+  T("Working Dog", "Proficiency in Animal Handling and Insight."), BREED.herd] });
+dog("h-dog-terrier", "Terrier", { sug: "+2 Dex, +1 Con", size: "Small", speed: { walk: 30, burrow: 10 }, traits: [
+  T("Digger", "Burrowing speed of 10 ft through loose earth, sand, snow or mud (not stone)."), BREED.dogged, T("Underfoot", "You can move through the space of any creature larger than you.")] });
+dog("h-dog-husky", "Husky", { sug: "+2 Con, +1 Str", res: ["cold"], traits: [
+  BREED.coat, T("Tireless", "You can travel 12 hours a day before a forced march tires you, and you count as one size larger for pulling sleds and carts.")] });
+dog("h-dog-retriever", "Retriever", { sug: "+2 Cha, +1 Wis", speed: { walk: 30, swim: 30 }, skills: ["persuasion"], traits: [
+  T("Water Dog", "Swimming speed of 30 ft; you can hold your breath for 10 minutes."), T("Good Dog", "Proficiency in Persuasion."),
+  T("Fetch", "You can carry something of up to 10 lb in your mouth and still use both hands, and you have advantage on checks to find a thing you dropped or saw fall.")] });
+dog("h-dog-mutt", "Mixed Breed", { sug: "+2 and +1 wherever you like", size: "Medium or Small", traits: [
+  T("Best of Both", "Proficiency in one skill of your choice, and one trait from another breed (choose below).")],
+  choices: [skillPick("skills", "Best of Both: a skill", 1), { key: "breed", kind: "opt", label: "Best of Both: a trait from another breed", options: [
+    { id: "nose", label: "Nose for the Hidden (Bloodhound)", trait: BREED.nose }, { id: "guard", label: "Guardian's Stance (Mastiff)", trait: BREED.guard },
+    { id: "sprint", label: "Coursing Sprint (Greyhound)", trait: BREED.sprint }, { id: "herd", label: "Herding Bark (Shepherd)", trait: BREED.herd },
+    { id: "dogged", label: "Dogged (Terrier)", trait: BREED.dogged }, { id: "coat", label: "Winter Coat (Husky)", trait: BREED.coat, res: "cold" }] }] });
+dog("h-dog-underworld", "Underworld Hound", { sug: "+2 Wis, +1 Con", dv: 120, res: ["necrotic"], traits: [
+  T("Kin of Cerberus", "Your line descends from the three-headed hound that guards the gates of the dead. Darkvision 120 ft."),
+  T("Death's Hound", "Resistance to necrotic damage."),
+  T("Warden of the Threshold", `Spare the Dying cantrip; Detect Evil and Good from level 3 and Speak with Dead from level 5, once each per long rest (or with a spell slot). ${SPELLS_ABIL}`)] });
+
 const BY_ID = Object.fromEntries(RACES.map((r) => [r.id, r]));
 export const raceById = (id) => BY_ID[id] || null;
 
@@ -438,6 +484,8 @@ const MAGIC = {
   "m-triton": { sab: "pick", slots: true, spells: [RS("Fog Cloud", 1), RS("Gust of Wind", 2, 3), RS("Water Walk", 3, 5)] },
   "m-yuan-ti": { sab: "pick", slots: true, spells: [RS("Poison Spray"), RS("Animal Friendship", 1, 1, "will", { note: "snakes only" }), RS("Suggestion", 2, 3)] },
   "m-hexblood": { sab: "pick", slots: true, spells: [RS("Disguise Self", 1), RS("Hex", 1)] },
+  // homebrew
+  "h-dog-underworld": { sab: "pick", slots: true, spells: [RS("Spare the Dying"), RS("Detect Evil and Good", 1, 3), RS("Speak with Dead", 3, 5)] },
   "m-astral-elf": { sab: "pick", spells: [RS("", 0, 1, "will", { pick: "cantrip" })],
     choices: [{ key: "cantrip", kind: "opt", label: "Astral Fire cantrip", options: cantrips(["Dancing Lights", "Light", "Sacred Flame"]) }] },
 };
