@@ -1715,3 +1715,79 @@ dialog.crask{width:min(94vw,720px)}
   .crmsg{order:-1;flex-basis:100%}
   .crfoot .btn.primary{margin-left:auto}
 }
+
+/* ---------- ships and the sea (sea.html, and the players' Ship panel) ---------- */
+.seapage{min-height:100vh}
+.seahead{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;padding:.7rem 1rem;border-bottom:1px solid var(--line);background:var(--panel)}
+.seahead h1{font-family:var(--serif);font-size:1.35rem;margin:0}
+.seahead a.btn{color:var(--text);text-decoration:none;display:inline-flex;align-items:center}
+.seaadd .row select,.shipdo select,.foerow select,.shipcard .guns select{width:auto;flex:0 1 auto;max-width:100%}
+.seaadd .row input[data-newname]{flex:1 1 12rem;width:auto}
+.seahead h1 small{color:var(--mute);font-size:.95rem}
+.seatabs{margin:0 0 0 auto;min-width:min(100%,330px)}
+.seamain{display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,340px);gap:1rem;padding:1rem;align-items:start}
+@media (max-width:860px){.seamain{grid-template-columns:1fr}}
+.seabody h2{font-family:var(--serif);margin:.2rem 0 .6rem}
+.seabody .grow,.sea .grow{flex:1}
+.sealog{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:.7rem .8rem;position:sticky;top:1rem}
+.sealoghead{display:flex;align-items:center;justify-content:space-between}
+.sealoghead h2{font-family:var(--serif);font-size:1.1rem;margin:0}
+.sealog ol,.sea .seaplog{list-style:none;margin:.4rem 0 0;padding:0;max-height:70vh;overflow:auto;font-size:.92rem}
+.sealog li,.sea .seaplog li{padding:.35rem 0;border-bottom:1px solid var(--line)}
+.seaadd{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:.8rem 1rem;margin-bottom:1rem}
+.seaadd h2{font-size:1.1rem}
+.shipcard,.foerow,.legcard{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:.8rem 1rem;margin-bottom:.9rem}
+.shipcard.is-party{border-left:4px solid #5aa3d9}
+.shipcard.is-foe,.foerow{border-left:4px solid #d96a5a}
+.shipcard header,.foerow header{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.shipcard h3,.foerow h3,.legcard h3{font-family:var(--serif);margin:0;font-size:1.15rem}
+.tag{font-size:.78rem;border:1px solid var(--line);border-radius:999px;padding:.05rem .5rem;color:var(--mute)}
+.tag.is-party{color:#8cc4ee;border-color:#3d6b8f}
+.tag.is-foe{color:#ee9c8c;border-color:#8f4a3d}
+.tag.warn{color:var(--brass);border-color:var(--brass)}
+.cond{color:var(--mute);font-size:.9rem}
+.shipstats{display:flex;flex-wrap:wrap;gap:.3rem 1rem;margin:.5rem 0;font-size:.95rem}
+.hull{height:10px;border-radius:6px;background:var(--panel2);overflow:hidden;margin:.3rem 0 .6rem}
+.hull span{display:block;height:100%;background:#4f9d6b}
+.hull span.mid{background:#c9a13e}
+.hull span.low{background:#c8553d}
+.weapons,.guns,.mishaps,.legs{margin:.3rem 0;padding-left:1.1rem}
+.weapons li,.guns li,.mishaps li,.legs li{margin:.25rem 0}
+.weapons li.broken{color:var(--mute);text-decoration:line-through}
+.mishaps li{color:#f0b6a8}
+.mishaps li small{display:block;color:var(--mute)}
+.shipdo{margin-top:.6rem}
+.shipdo input[type=number]{width:7rem;flex:none}
+.check.small{font-size:.9rem}
+.crewline{display:flex;flex-wrap:wrap;gap:.3rem}
+.crewtag{background:var(--panel2);border-radius:999px;padding:.1rem .55rem;color:var(--text)}
+.linkish{background:none;border:0;color:var(--mute);padding:0 .15rem;cursor:pointer}
+.formgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:0 .7rem}
+.formgrid .field span,.shipcard .field span{font-size:.88rem;color:var(--mute)}
+.wedit{display:grid;gap:.4rem;margin:.3rem 0 .5rem}
+.wrow{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center}
+.wrow input[name=wname]{flex:1 1 9rem}
+.wrow input[name=wbonus]{width:4.2rem}
+.wrow input[name=wdmg]{width:5.5rem}
+.wrow input[name=wtype]{width:7.5rem}
+.shipformbtns{margin-top:.6rem}
+.bands{display:grid;grid-template-columns:repeat(4,1fr);list-style:none;padding:0;margin:.6rem 0 .3rem;gap:.25rem}
+.bands li{text-align:center;padding:.35rem .2rem;border:1px solid var(--line);border-radius:8px;color:var(--mute);font-size:.92rem}
+.bands li.here{background:var(--brass);border-color:var(--brass);color:var(--brass-ink);font-weight:700}
+.fighthead h2{margin:0}
+.howto{padding-left:1.2rem;color:var(--mute)}
+.howto li{margin:.3rem 0}
+.progress{height:12px;border-radius:7px;background:var(--panel2);overflow:hidden;margin:.4rem 0}
+.progress span{display:block;height:100%;background:#5aa3d9}
+.evtable{margin-top:1rem}
+.evtable summary{cursor:pointer;font-weight:700}
+.evtable textarea{width:100%;margin:.4rem 0}
+input.tiny{width:4.2rem}
+/* the players' Ship panel */
+.sea h3{font-family:var(--serif);margin:.8rem 0 .3rem;font-size:1.05rem}
+.sea .stlist{list-style:none;padding:0;margin:.3rem 0;display:grid;gap:.3rem}
+.sea .stlist li{display:flex;align-items:center;gap:.5rem;border-bottom:1px solid var(--line);padding:.25rem 0}
+.sea .stlist li.mine{color:var(--brass)}
+.sea .stlist small{color:var(--mute)}
+.sea .mystation{background:var(--panel2);border:1px solid var(--brass);border-radius:10px;padding:.6rem .7rem;margin:.5rem 0}
+.sea .seaplog{max-height:14rem}

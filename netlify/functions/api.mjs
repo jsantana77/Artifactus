@@ -2,6 +2,7 @@
 //   POST   /api/table             create a table                 { pin }
 //   POST   /api/login/CODE        DM sign-in                     { pin }
 //   GET    /api/state/CODE        players poll (hidden info stripped)
+//   POST   /api/sea/CODE          ships and voyages: { do, pid?, ... } (sea.js seaAction; players with pid, the DM with x-pin)
 //   PUT    /api/state/CODE        DM saves state                 header x-pin
 //   PUT    /api/map/CODE          DM uploads map image           header x-pin
 //   GET    /api/map/CODE          map image
@@ -78,6 +79,7 @@
 // A DM proves who they are with either the table PIN or "acct:<token>" in the x-pin header; the token only
 // works for tables the account owns. Player requests for a locked character carry the header x-player.
 import { raceById, effAbilities, raceSpells, racePerText, useRaceSpell } from "../../public/races.js";
+import { cleanSea, seaForPlayers, seaAction } from "../../public/sea.js";
 import { cleanLyc, lycAttacks, lycLimits } from "../../public/lycan.js";
 import { cleanGearList, gearAttack, weaponOf } from "../../public/gear.js";
 import { ridersFor, smiteDice } from "../../public/riders.js";
@@ -159,6 +161,7 @@ function publicView(s) {
     clog,
     shopView,
     objectives: (s.objectives || []).filter((o) => !o.hidden).map(({ loc, ...o }) => o),   // which saved map an objective is tied to is the DM's business
+    sea: seaForPlayers(s.sea),   // ships and voyages: a foe's ship only as it looks, no event table
     init: {
       ...init,
       list: (init.list || []).filter((i) => visible.has(i.id)),
@@ -1415,6 +1418,34 @@ export default async (req) => {
         }
       }
       return reply({ ok: true, found: found.length });
+    }
+
+    // Ships and the sea (sea.js): the DM runs it from the Sea screen; players claim stations on the party's ship and act from their
+    // Ship panel. The server rolls everything and keeps it in the table's state (state.sea).
+    if (route === "sea" && req.method === "POST") {
+      const b = await req.json().catch(() => ({}));
+      const state0 = await store.get(`state/${room}`, { type: "json" });
+      if (!state0) return fail(404, "No table with that code.");
+      const dm = await isDm(req.headers.get("x-pin"));
+      let me = null, c = null;
+      if (b.pid) {   // a player (or the DM acting for one)
+        me = (state0.ents || []).find((e) => e.id === cleanId(b.pid) && e.type === "pc");
+        if (!me) return fail(400, "That character isn't on the map.");
+        if (!(await mayActAs(me.id))) return needLogin();
+        c = readSheet(await store.get(await sheetKeyFor(me.id), { type: "json" })).char || {};
+      } else if (!dm) return fail(401, "Only the DM can do that.");
+      let out = null;
+      const feed = [];
+      const saved = await mutateState(store, room, (st) => {
+        const sea = cleanSea(st.sea);
+        out = seaAction(sea, { dm: dm && !me, me, c, b, rng: serverRng, feed });
+        if (out.error) return false;
+        st.sea = sea;
+      });
+      if (out?.error) return fail(409, out.error);
+      for (const line of feed) await addFeed(store, room, line);
+      const s2 = saved || state0;
+      return reply({ ok: true, msg: out?.msg || "", id: out?.id, sea: dm && !me ? cleanSea(s2.sea) : seaForPlayers(s2.sea) });
     }
 
     // Use an attack or a spell on some targets: the server rolls everything (attacks against armor class, targets' own saving throws,

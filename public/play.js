@@ -19,6 +19,7 @@ import { placeArea } from "./aoeui.js";
 import { ridersFor } from "./riders.js";
 import { Library } from "./library.js";
 import { CAMPAIGN_FIELDS, SESSION_FIELDS, prettyDate } from "./campaign.js";
+import { seaShows, shipHTML, seaRequest } from "./seaplay.js";
 
 const popDocs = new Set();   // the pages of any pop-out windows (the map, the sheet) that are open
 // Looks in this page first, then in the pop-out windows, so every control keeps working wherever it is.
@@ -41,8 +42,8 @@ if (PVIEW) document.body.dataset.pview = PVIEW;
 $("#pcode").textContent = room;
 
 const EMPTY_MAP = "Waiting for the DM to show the map…";
-const TITLES = { party: "Party", init: "Initiative", goals: "Goals", camp: "Campaign", inv: "Items", shop: "Shop", char: "Character sheet", spells: "Spells", notes: "Notes", dice: "Dice" };
-const PANES = { party: "sheetBody", init: "sheetBody", goals: "sheetBody", camp: "campBody", inv: "sheetBody", shop: "sheetBody", char: "charBody", spells: "spellBody", notes: "noteBody", dice: "diceBody" };
+const TITLES = { ship: "Ship", party: "Party", init: "Initiative", goals: "Goals", camp: "Campaign", inv: "Items", shop: "Shop", char: "Character sheet", spells: "Spells", notes: "Notes", dice: "Dice" };
+const PANES = { ship: "sheetBody", party: "sheetBody", init: "sheetBody", goals: "sheetBody", camp: "campBody", inv: "sheetBody", shop: "sheetBody", char: "charBody", spells: "spellBody", notes: "noteBody", dice: "diceBody" };
 
 let st = null, rev = "", ft = 0, pt = 0, feed = null, sheet = null, sheetKey = "", initMsg = "";
 let mod = parseInt(localStorage.getItem("mod:" + room)) || 0;
@@ -516,6 +517,7 @@ function render() {
   const over = $("#popBanner");
   if (over) { over.textContent = banner.textContent; over.classList.toggle("me", banner.classList.contains("me")); over.hidden = !banner.textContent; }
   renderFeed();
+  seaDock();
   renderSheet(false);
   charUI?.refresh();
   checkMoveAnswer();
@@ -682,7 +684,7 @@ function renderSheet(force) {
   box.hidden = false;
   $("#sheetTitle").textContent = TITLES[sheet];
   for (const id of ["sheetBody", "campBody", "charBody", "spellBody", "noteBody", "diceBody"]) $("#" + id).hidden = id !== PANES[sheet];
-  box.classList.toggle("tall", ["char", "spells", "notes", "camp"].includes(sheet));
+  box.classList.toggle("tall", ["char", "spells", "notes", "camp", "ship"].includes(sheet));
   if (!st) return;
   if (sheet === "dice") return;
   if (sheet === "camp") { loadCamp(); return; }
@@ -690,7 +692,8 @@ function renderSheet(force) {
 
   const pcs = st.ents.filter((e) => e.type === "pc");
   const key = sheet + JSON.stringify(
-    sheet === "party" ? [partyAt, pcs.map((e) => [e.id, e.name, e.hp, e.maxHp, e.down]), me]
+    sheet === "ship" ? [st.sea, me, seaUI.msg, pcs.map((e) => [e.id, e.name])]
+    : sheet === "party" ? [partyAt, pcs.map((e) => [e.id, e.name, e.hp, e.maxHp, e.down]), me]
     : sheet === "init" ? [st.init, st.ents.map((e) => [e.id, e.name, e.hp, e.maxHp, e.down]), me, initMsg, (st.clog || []).length, (st.clog || []).at(-1)?.id, logPick, pastFights?.length]
     : sheet === "goals" ? st.objectives || []
     : sheet === "shop" ? [st.shopView || [], me, [...pendingBuys.entries()], me && store?.loaded ? charOf(store.view).coins : null]
@@ -702,7 +705,9 @@ function renderSheet(force) {
   sheetKey = key;
 
   const body = $("#sheetBody");
-  if (sheet === "party") {
+  if (sheet === "ship") {
+    body.innerHTML = shipHTML(st.sea, me, { ...seaUI, names: Object.fromEntries(pcs.map((e) => [e.id, e.name])) }, loginPrompt);
+  } else if (sheet === "party") {
     if (Date.now() - partyAt > 10000) loadParty();
     body.innerHTML = partyHTML(pcs);
   } else if (sheet === "init") {
@@ -856,6 +861,44 @@ $("#sheetBody").addEventListener("click", async (e) => {
     savePending();
     renderSheet(true);
   }
+});
+/* ---------- ships and the sea (seaplay.js): the Ship button shows once the DM has a ship for the party, or a voyage ---------- */
+const seaUI = { msg: "", target: "" };
+function seaDock() {
+  let btn = $('[data-sheet="ship"]');
+  const show = seaShows(st?.sea);
+  if (!btn && show) {
+    btn = document.createElement("button");
+    Object.assign(btn, { className: "btn", type: "button", textContent: "Ship" });
+    btn.dataset.sheet = "ship";
+    $("#dock").insertBefore(btn, $('[data-sheet="party"]'));
+    btn.addEventListener("click", () => { sheet = sheet === "ship" && !panelPinned() ? null : "ship"; seaUI.msg = ""; if (st) renderSheet(true); });
+  }
+  if (btn) btn.hidden = !show;
+  if (!show && sheet === "ship") sheet = null;
+}
+async function seaSend(body) {
+  try {
+    const r = await call(`sea/${room}`, { method: "POST", body: { pid: me, ...body }, ...auth() });
+    if (st) st.sea = r.sea;
+    seaUI.msg = r.msg || "";
+  } catch (err) {
+    if (err.status === 401) { logout("Please log in again."); return; }
+    seaUI.msg = err.message || "That didn't go through.";
+  }
+  renderSheet(true);
+}
+$("#sheetBody").addEventListener("click", (e) => {
+  if (sheet !== "ship") return;
+  const b = e.target.closest("[data-sea]");
+  if (!b || !me) return;
+  const req = seaRequest(b, seaUI);
+  if (req) seaSend(req);
+});
+$("#sheetBody").addEventListener("change", (e) => {
+  if (sheet !== "ship") return;
+  if (e.target.matches("[data-seatarget]")) seaUI.target = e.target.value;
+  if (e.target.matches("[data-seaprof]")) { const m = st?.sea?.stations?.[me]; if (m) seaSend({ do: "station", ship: m.ship, st: m.st, prof: e.target.checked }); }
 });
 $("#sheetBody").addEventListener("click", (e) => {
   const b = e.target.closest("[data-act]");
