@@ -8,7 +8,9 @@ import { subclassEffects, subclassEffectText } from "./subeffects.js";
 import { subclassFeatures } from "./subfeatures.js";
 import { gearAttack, gearEffects, gearSummary, MASTERY, weaponOf, acOf } from "./gear.js";
 import { itemMetaHTML, addOwnItem, removeOwnItem, ITEMS_MAX } from "./npcgear.js";
-import { ridersFor, smiteDice } from "./riders.js";
+import { ridersFor, smiteDice, oneOfEach, flourishNote } from "./riders.js";
+import { STYLE_INFO, styleSlots, styleIds } from "./styles.js";
+import { rollDice } from "./actionrules.js";
 import { openGearBuilder } from "./gearui.js";
 import { RACES, RACE_GROUPS, ABK, ABIL_NAMES, SKILL_NAMES, raceView, effAbilities, effSkills, raceSkills, grantedSkills, asiText, applyRace, setPick, raceRest } from "./races.js";
 import { CLASS_LIST, SUBCLASSES, classNamed, subclassNamed } from "./subclasses.js";
@@ -252,7 +254,19 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
     if (lvOf("Paladin") >= 2) acts.push(`<label class="cf smitelv"><span>Slot level</span><select data-smitelv>${[1, 2, 3, 4, 5].map((n) => `<option value="${n}">${n}</option>`).join("")}</select></label><button type="button" class="btn" data-act="smite">Roll Divine Smite</button>`);
     if (lvOf("Monk")) acts.push(`<span class="hint">Martial arts die: ${martialDie(lvOf("Monk"))}</span>`);
     const lists = list.map((e) => `${list.length > 1 ? `<h4 class="gh">${esc(e.cls)} ${e.level}</h4>` : ""}<dl class="rtraits sfeat">${CLASS_FEATURES[e.cls].map(([l, n, t, auto]) => `<dt class="${l > e.level ? "later" : ""}">Level ${l} · ${esc(n)}${auto ? ' <small class="auto">applied automatically</small>' : ""}${l > e.level ? " <small>(not yet)</small>" : ""}</dt><dd class="${l > e.level ? "later" : ""}">${esc(t)}</dd>`).join("")}</dl>`).join("");
+    // Fighting styles: a choice for each Fighting Style feature (Fighter, Champion, Paladin, Ranger, College of Swords)
+    const slots = styleSlots(c), have = styleIds(c);
+    const styleRows = slots.map((sl) => {
+      const cur = c.styles?.[sl.key] || "", info = STYLE_INFO[cur];
+      return `<div class="stylerow"><label class="cf"><span>Fighting style <small>(${esc(sl.label)})</small></span><select data-style="${sl.key}"><option value="">Choose a style…</option>
+        ${sl.options.map((o) => `<option value="${o.id}" ${o.id === cur ? "selected" : ""}>${esc(o.name)}${o.note ? ` (${esc(o.note)})` : ""}</option>`).join("")}</select></label>
+        ${info ? `<p class="hint">${esc(info.text)}${info.auto ? ` <b>Applied for you:</b> ${esc(info.auto)}.` : ""}</p>` : ""}</div>`;
+    }).join("");
+    const featStyles = [...have].filter((id) => !slots.some((sl) => c.styles?.[sl.key] === id));
+    const styleBox = slots.length || featStyles.length ? `<div class="styles">${styleRows}${featStyles.length ? `<p class="hint">From your feats: ${featStyles.map((id) => `<b>${esc(STYLE_INFO[id].name)}</b> (${esc(STYLE_INFO[id].text)})`).join("; ")}</p>` : ""}
+      ${slots.some((sl) => sl.key !== "Swords") ? '<p class="hint">With the 2024 rules a class\'s fighting style is a Fighting Style feat: choose it here, and there\'s no need to add it on the Feats list as well.</p>' : ""}</div>` : "";
     return section("clsfeat", list.length > 1 ? "Class features" : `${esc(list[0].cls)} features`, `${applied.length ? `<p class="rline"><b>Applied for you:</b> ${esc(applied.join("; "))}.</p>` : ""}
+      ${styleBox}
       ${acts.length ? `<div class="clsacts">${acts.join("")}</div>` : ""}
       ${res.length ? `<div class="reslist">${resRows}</div><div class="atkbtns"><button type="button" class="btn small" data-act="srest">Short rest</button><button type="button" class="btn small" data-act="lrest" title="Everything comes back, and a rage ends">Long rest</button></div>` : ""}
       ${lists}<p class="hint">Short summaries, not the book's wording. Each class's features follow its own level.</p>`);
@@ -454,7 +468,8 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
       return `<div class="gearrow" data-gid="${g.id}">${head}${hbLine(g, gearNeedsOk(g))}
         <div class="gnums"><b>${esc(a.bonusText)}</b> to hit · <b>${esc(a.shown)}</b>${a.vers ? ` <small>(${esc(a.vers)})</small>` : ""}${a.mastery ? ` <small title="${esc(MASTERY[a.mastery][1])}">· ${MASTERY[a.mastery][0]}</small>` : ""}${own ? `<div class="gown">${own}</div>` : ""}
           ${riderBox(c, g)}
-          ${a.power ? `<div class="gown"><button type="button" class="btn small" data-act="gpower" aria-pressed="${a.power.on}" title="${esc(a.power.feat)}: take −5 to hit for +10 damage">${esc(a.power.feat)} −5/+10: ${a.power.on ? "on" : "off"}</button></div>` : ""}</div>
+          ${a.power ? `<div class="gown"><button type="button" class="btn small" data-act="gpower" aria-pressed="${a.power.on}" title="${esc(a.power.feat)}: take −5 to hit for +10 damage">${esc(a.power.feat)} −5/+10: ${a.power.on ? "on" : "off"}</button></div>` : ""}
+          ${a.styleNotes?.length || a.duel ? `<div class="gown"><small>${esc(a.styleNotes.join(" · "))}</small>${a.duel ? ` <button type="button" class="btn small" data-act="gduel" aria-pressed="${a.duel.on}" title="Dueling needs this to be your only weapon in hand">Dueling +2: ${a.duel.on ? "on" : "off (holding a second weapon)"}</button>` : ""}</div>` : ""}</div>
         <div class="atkbtns"><button class="rollbtn" type="button" data-act="gatk"${live}>Attack</button><button class="rollbtn" type="button" data-act="gdmg"${live}>Damage</button>
           ${onUse ? `<button class="rollbtn use" type="button" data-act="guse" title="Choose who to attack, and the dice roll themselves"${live}>On a target…</button>` : ""}
           ${g.from ? "" : '<button class="btn small ghost" type="button" data-act="gedit">Edit</button>'}</div></div>`;
@@ -783,7 +798,9 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
     const slotsLeft = (l) => { const s = store.view.slots?.[l]; return s ? s.max - s.used : 0; };
     return `<div class="gown riders"><small>Add if it hits:</small>${list.map((r) => (r.slot
       ? `<select data-smite aria-label="Divine Smite"><option value="0">No smite</option>${[1, 2, 3, 4, 5].filter((l) => slotsLeft(l) > 0 || sel.smite === l).map((l) => `<option value="${l}" ${sel.smite === l ? "selected" : ""}>Smite, level ${l} slot (${smiteDice(l)})</option>`).join("")}</select>`
-      : `<label class="check"><input type="checkbox" data-rider="${r.id}" ${sel.on.has(r.id) ? "checked" : ""}> ${esc(r.label)}</label>`)).join("")}</div>`;
+      : r.group   // (one of a group: the Blade Flourishes)
+      ? (list.findIndex((x) => x.group === r.group) === list.indexOf(r) ? `<label class="cf"><span>Blade Flourish <small>(once a turn)</small></span><select data-rgroup="${esc(r.group)}"><option value="">No flourish</option>${list.filter((x) => x.group === r.group).map((x) => `<option value="${esc(x.id)}" ${sel.on.has(x.id) ? "selected" : ""} ${x.spend && !(x.left > 0) ? "disabled" : ""}>${esc(x.label)}${x.spend ? ` · ${x.left > 0 ? `${x.left} left` : "none left"}` : ""}</option>`).join("")}</select></label>` : "")
+      : `<label class="check"><input type="checkbox" data-rider="${r.id}" ${sel.on.has(r.id) ? "checked" : ""} ${r.spend && !(r.left > 0) ? "disabled" : ""}> ${esc(r.label)}${r.spend ? ` <small>(${r.left > 0 ? `${r.left} left` : "none left"})</small>` : ""}</label>`)).join("")}</div>`;
   };
 
   /* ----- weapons from the gear list ----- */
@@ -834,25 +851,34 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
     const crit = lastAtk && lastAtk.id === gid && lastAtk.nat >= critMin();   // a critical hit on the last attack doubles every die
     // what was switched on for this weapon: Sneak Attack, a smite (spending its slot), a superiority die...
     const c0 = charOf(store.view), g0 = (c0.gear || []).find((x) => x.id === gid), sel = riderSel.get(gid) || { on: new Set(), smite: 0 };
-    const extra = ridersFor(c0, weaponOf(g0)).filter((r) => !r.slot && sel.on.has(r.id)).map((r) => ({ dice: r.dice, type: r.type, label: r.label, spend: r.spend }));
+    const picked = oneOfEach(ridersFor(c0, weaponOf(g0)).filter((r) => !r.slot && sel.on.has(r.id)));
+    for (const r of picked.filter((x) => x.spend && !(x.left > 0))) tell(`${r.label.replace(/\s*\(.*$/, "")}: none left.`);
+    const extra = picked.filter((r) => !r.spend || r.left > 0).map((r) => ({ dice: r.dice, type: r.type, label: r.label.replace(/\s*\(.*$/, ""), spend: r.spend, effect: r.effect }));
     const sl = sel.smite ? store.view.slots?.[sel.smite] : null;
     if (sel.smite && ridersFor(c0, weaponOf(g0)).some((r) => r.slot)) {
       if (sl && sl.max - sl.used > 0) extra.push({ dice: smiteDice(sel.smite), type: "radiant", label: `Divine Smite (level ${sel.smite} slot)`, smite: sel.smite });
       else tell(`No level ${sel.smite} spell slots left for a smite.`);
     }
     let total = 0;
-    const bits = [];
+    const bits = [], notes = [];
     try {
-      for (const p of [...a.parts, ...extra]) {
+      for (const p of [...a.parts.map((x) => ({ ...x, gwf: a.gwf })), ...extra]) {
+        if (p.gwf) {   // Great Weapon Fighting: the weapon's own dice, with its 1s and 2s
+          const res = rollDice(p.dice, rand);
+          total += crit ? res.total * 2 : res.total;
+          bits.push(`${crit ? `(${res.detail}) × 2` : res.detail} ${p.type}${/→/.test(res.detail) ? " (Great Weapon Fighting)" : ""}`);
+          continue;
+        }
         const res = rollExpr(p.dice);
         total += crit ? res.total * 2 : res.total;   // a critical hit: roll it, then double it
         bits.push(`${p.label ? p.label + ": " : ""}${crit ? `(${describe(res)}) × 2` : describe(res)} ${p.type}`);
+        if (p.effect) notes.push(flourishNote(p.effect, res.total));   // a Blade Flourish: what its die did besides damage
       }
     } catch (err) { tell(err.message); return; }
-    const smiting = extra.find((x) => x.smite), supping = extra.some((x) => x.spend === "sup");
-    if (smiting || supping) store.mutate((d) => { if (smiting && d.slots?.[smiting.smite]) d.slots[smiting.smite].used += 1; if (supping) spend(charOf(d), "sup", 1); }, { key: "c:riders", delay: 150 });
+    const smiting = extra.find((x) => x.smite), spends = [...new Set(extra.filter((x) => x.spend).map((x) => x.spend))];
+    if (smiting || spends.length) store.mutate((d) => { if (smiting && d.slots?.[smiting.smite]) d.slots[smiting.smite].used += 1; for (const k of spends) spend(charOf(d), k, 1); }, { key: "c:riders", delay: 150 });
     lastAtk = null;
-    announce({ label: `${a.name} damage${crit ? " (critical)" : ""}`, total, detail: bits.join(" + "), nat: null, kind: "damage" });
+    announce({ label: `${a.name} damage${crit ? " (critical)" : ""}`, total, detail: bits.join(" + ") + (notes.length ? ` · ${notes.join(" ")}` : ""), nat: null, kind: "damage" });
   }
 
   function rollAttack(id) {
@@ -941,9 +967,18 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
       render(true);
       return;
     }
-    if (el.dataset.rider !== undefined || el.dataset.smite !== undefined) {   // a rider switched on or off for this weapon (kept on this screen only)
+    if (el.dataset.style !== undefined) {   // a fighting style for a class feature
+      const key = el.dataset.style, v = el.value;
+      store.mutate((d) => { const ch = charOf(d); ch.styles = { ...(ch.styles || {}) }; if (v) ch.styles[key] = v; else delete ch.styles[key]; }, { key: "c:style:" + key, delay: 150 });
+      render(true);
+      return;
+    }
+    if (el.dataset.rider !== undefined || el.dataset.smite !== undefined || el.dataset.rgroup !== undefined) {   // a rider switched on or off for this weapon (kept on this screen only)
       const gid = el.closest("[data-gid]")?.dataset.gid, s = riderSel.get(gid) || { on: new Set(), smite: 0 };
-      if (el.dataset.rider !== undefined) { if (el.checked) s.on.add(el.dataset.rider); else s.on.delete(el.dataset.rider); } else s.smite = Number(el.value) || 0;
+      if (el.dataset.rgroup !== undefined) {   // one of a group (a Blade Flourish)
+        for (const r of ridersFor(charOf(store.view), weaponOf((charOf(store.view).gear || []).find((x) => x.id === gid)))) if (r.group === el.dataset.rgroup) s.on.delete(r.id);
+        if (el.value) s.on.add(el.value);
+      } else if (el.dataset.rider !== undefined) { if (el.checked) s.on.add(el.dataset.rider); else s.on.delete(el.dataset.rider); } else s.smite = Number(el.value) || 0;
       riderSel.set(gid, s);
       return;
     }
@@ -1017,6 +1052,11 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
     if (act === "fdel" || act === "fhp") { featAct(act, b); return; }
     if (act === "mcdel" || act === "mcask") { classListAct(act, b); return; }
     if (["ruse", "rback", "rspend", "rheal", "rage", "srest", "lrest", "wind", "sneak", "smite"].includes(act)) { classAct(act, b); return; }
+    if (act === "gduel") {   // Dueling's +2, off while they hold a second weapon
+      const gid = b.closest("[data-gid]")?.dataset.gid;
+      store.mutate((d) => { const g = (charOf(d).gear || []).find((x) => x.id === gid); if (g) { if (g.duel === false) delete g.duel; else g.duel = false; } }, { key: `g:${gid}:duel`, delay: 150 });
+      return;
+    }
     if (act === "gpower") {   // Sharpshooter's or Great Weapon Master's −5/+10, on or off for this weapon
       const gid = b.closest("[data-gid]")?.dataset.gid;
       store.mutate((d) => { const g = (charOf(d).gear || []).find((x) => x.id === gid); if (g) { if (g.power === false) delete g.power; else g.power = false; } }, { key: `g:${gid}:power`, delay: 150 });

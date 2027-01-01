@@ -13,6 +13,10 @@ if (!saved?.room) {
 }
 const { room, pin } = saved;
 $("#seaRoom").textContent = `· ${room}`;
+if (window.opener) {   // opened from the DM page's "Ships & sea": going back just closes this tab
+  const back = document.querySelector(".seahead a.btn");
+  back.addEventListener("click", (e) => { e.preventDefault(); window.close(); });
+}
 
 let state = null, ver = -1, sea = cleanSea(null), tab = localStorage.getItem("seaTab") || "ships", editing = "", busy = false, lastKey = "";
 const ents = () => state?.ents || [];

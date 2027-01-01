@@ -5,6 +5,7 @@
    A character keeps what it has spent, and whether it is raging: char.cls = { used: { rage: 1, ki: 3 }, raging: false }. */
 import { classNamed, subclassNamed } from "./subclasses.js";
 import { classList } from "./multiclass.js";
+import { styleIds } from "./styles.js";
 
 const RAW = `
 # Artificer
@@ -220,6 +221,11 @@ export function classResources(c, ab = c?.abilities || {}) {
     if (cls === "Wizard") add("recover", "Arcane Recovery", 1, "long");
     if (cls === "Artificer") add("genius", "Flash of Genius", lv >= 7 ? int : 0, "long");
     if (cls === "Rogue") add("luck", "Stroke of Luck", lv >= 20 ? 1 : 0, "short");
+  }
+  if (styleIds(c).has("technique")) {   // the Superior Technique fighting style: one superiority die (a d6), added to a Battle Master's
+    const sup = r.find((x) => x.key === "sup");
+    if (sup) { sup.max += 1; sup.label += " (+1 from Superior Technique)"; sup.used = Math.min(sup.max, Math.max(0, Number(used.sup) || 0)); }
+    else add("sup", "Superiority die (d6, Superior Technique)", 1, "short");
   }
   return r;
 }

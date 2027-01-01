@@ -2,10 +2,14 @@
    off for an attack, and only a hit gets it. Nothing here touches a page: the server uses it to check what an attack may add. */
 import { classNamed, subclassNamed } from "./subclasses.js";
 import { classList } from "./multiclass.js";
+import { styleIds } from "./styles.js";
+import { classResources, inspirationDie } from "./classfeatures.js";
 
 export const smiteDice = (slot) => `${Math.min(5, 1 + slot)}d8`;   // 2d8 for a 1st-level slot, +1d8 a level, up to 5d8
 
-/* w is the weapon (weaponOf from gear.js), or null for an attack typed on the sheet (then everything is offered). */
+/* w is the weapon (weaponOf from gear.js), or null for an attack typed on the sheet (then everything is offered).
+   Each: { id, label, dice, type, slot (Divine Smite), spend (the class resource a hit uses up), left (how many of it are left),
+   group (only one of a group per attack: the Blade Flourishes), effect (what else it does: the flourishes' notes) }. */
 export function ridersFor(c, w) {
   const total = Math.max(1, Math.min(20, Number(c?.info?.level) || 1)), prof = 2 + Math.floor((total - 1) / 4);
   const melee = !w || w.type === "melee", finesseOrRanged = !w || w.type === "ranged" || (w.props || []).includes("finesse");
@@ -26,6 +30,40 @@ export function ridersFor(c, w) {
     if (cls === "Ranger" && sub === "Fey Wanderer" && lv >= 3) add("dreadful", `Dreadful Strikes (${lv >= 11 ? "1d6" : "1d4"} psychic)`, lv >= 11 ? "1d6" : "1d4", "psychic");
     if (cls === "Ranger" && sub === "Swarmkeeper" && lv >= 3) add("swarm", "Gathered Swarm (1d6 piercing)", "1d6", "piercing");
     if (cls === "Fighter" && sub === "Battle Master" && lv >= 3) { const d = lv >= 18 ? "d12" : lv >= 10 ? "d10" : "d8"; add("sup", `Superiority die (1${d}), spends a die`, `1${d}`, wt, { spend: "sup" }); }
+    // College of Swords: a Blade Flourish on a hit, once a turn, for a Bardic Inspiration die (or a d6 for free, with Master's Flourish)
+    if (cls === "Bard" && /swords/i.test(sub) && lv >= 3) {
+      const die = `1${inspirationDie(lv)}`;
+      for (const [k, name, effect] of FLOURISHES) {
+        add(`fl-${k}`, `${name} (${die}, spends Bardic Inspiration)`, die, wt, { spend: "bardic", group: "flourish", effect: k });
+        if (lv >= 14) add(`fl-${k}6`, `${name} (1d6, Master's Flourish: no Inspiration spent)`, "1d6", wt, { group: "flourish", effect: k });
+      }
+    }
   }
+  // Fighting styles: Thrown Weapon Fighting's +2 when the weapon is thrown; Superior Technique's superiority die (a d6)
+  const styles = styleIds(c);
+  if (styles.has("thrown") && (!w || (w.props || []).includes("thrown"))) add("thrownfs", "Thrown (+2 damage, Thrown Weapon Fighting)", "1d1+1", wt);
+  if (styles.has("technique")) add("sup", "Superiority die (1d6, Superior Technique), spends a die", "1d6", wt, { spend: "sup" });
+  // How many of what they spend are left
+  const res = classResources(c);
+  for (const r of out) if (r.spend) { const x = res.find((q) => q.key === r.spend); r.left = x ? x.max - x.used : 0; }
   return out;
+}
+
+/* The Blade Flourishes (College of Swords): the die adds to the hit's damage, and then... */
+export const FLOURISHES = [
+  ["def", "Defensive Flourish", "add the die's roll to your AC until the start of your next turn"],
+  ["slash", "Slashing Flourish", "another creature of your choice within 5 ft of you takes damage equal to the die's roll"],
+  ["mob", "Mobile Flourish", "push the target 5 ft plus the die's roll, and you can use your reaction to move up to your speed to a space within 5 ft of it"],
+];
+/* What a flourish did, in words, from the die's roll (the roll before a critical hit doubles it). */
+export function flourishNote(effect, roll) {
+  if (effect === "def") return `Defensive Flourish: +${roll} to your AC until the start of your next turn.`;
+  if (effect === "slash") return `Slashing Flourish: another creature of your choice within 5 ft of you takes ${roll} damage (tell the DM who).`;
+  if (effect === "mob") return `Mobile Flourish: push the target up to ${5 + roll} ft, and you can use your reaction to move up to your speed to a space within 5 ft of it.`;
+  return "";
+}
+/* Keep one add-on of each group (the first one chosen): only one Blade Flourish per attack. */
+export function oneOfEach(list) {
+  const seen = new Set();
+  return list.filter((r) => !r.group || (seen.has(r.group) ? false : (seen.add(r.group), true)));
 }

@@ -82,7 +82,8 @@ import { raceById, effAbilities, raceSpells, racePerText, useRaceSpell } from ".
 import { cleanSea, seaForPlayers, seaAction } from "../../public/sea.js";
 import { cleanLyc, lycAttacks, lycLimits } from "../../public/lycan.js";
 import { cleanGearList, gearAttack, weaponOf } from "../../public/gear.js";
-import { ridersFor, smiteDice } from "../../public/riders.js";
+import { ridersFor, smiteDice, oneOfEach, flourishNote } from "../../public/riders.js";
+import { cleanStyles } from "../../public/styles.js";
 import { subclassEffects } from "../../public/subeffects.js";
 import { cleanFeats, featTotals } from "../../public/feats.js";
 import { classEffects, cleanCls } from "../../public/classfeatures.js";
@@ -262,6 +263,7 @@ function cleanChar(c) {
     items: cleanItemList(c.items),   // the character's own equipment, from before a campaign (it moves to the DM's inventory on joining one)
     feats: cleanFeats(c.feats),
     cls: cleanCls(c.cls),
+    styles: cleanStyles(c.styles),   // fighting styles chosen for class features (styles.js)
     lyc: cleanLyc(c.lyc),   // lycanthropy, from the DM (players can't change it)
     info: {
       class: mcl.length ? mcl[0].cls : str(info.class, 40), subclass: mcl.length ? mcl[0].sub : str(info.subclass, 60), race: str(info.race, 40), background: str(info.background, 40),
@@ -1465,6 +1467,7 @@ export default async (req) => {
       const bestiary = readBestiary(await store.get(`bestiary/${room}`, { type: "json" }));
       const creatureOf = (e) => (e.cid ? bestiary.creatures.find((c) => c.id === e.cid) : null);
       let action, casterLevel = 1, slotUsed = null, sheetBox = null, smiteLv = 0, riderBox = null, castEntry = null, raceUse = null;
+      const riderNotes = [];   // (add-ons left off: none of what they spend left)
       const spellFor = async (name, level) => { const entry = await spellEntry(store, room, req, name); return { entry, profile: classifySpell(entry || { name, level, desc: "" }) }; };
 
       if (actorEnt.type === "pc") {
@@ -1484,7 +1487,7 @@ export default async (req) => {
           else if (g) {   // a weapon from the gear list: worked out here from the sheet, the same way the sheet shows it
             if (!hbActive(g)) return fail(409, "Your DM hasn't approved that weapon yet.");
             const ga = gearAttack(sheet.char, g);
-            action = { type: "attack", name: ga.name, bonus: ga.bonus, damage: parseDamageText(ga.damage), magical: (Number(g.magic) || 0) > 0 || /silver/i.test(g.name || "") };
+            action = { type: "attack", name: ga.name, bonus: ga.bonus, damage: parseDamageText(ga.damage), magical: (Number(g.magic) || 0) > 0 || /silver/i.test(g.name || ""), gwf: ga.gwf || "" };
           } else {
             const bonus = parseBonus(a.bonus);
             if (!Number.isFinite(bonus)) return fail(400, `Enter ${a.name || "the attack"}'s bonus on the sheet first, like +5.`);
@@ -1492,8 +1495,11 @@ export default async (req) => {
           }
           action.critMin = subclassEffects(sheet.char).critMin;
           // Riders the player switched on: only those this character and weapon allow; a smite needs a slot left
+          // (one Blade Flourish at most; a die that spends a resource only while some are left)
           const avail = ridersFor(sheet.char, g ? weaponOf(g) : null), want = Array.isArray(b.riders) ? b.riders.map(String) : [];
-          action.onHit = avail.filter((r) => !r.slot && want.includes(r.id)).map((r) => ({ dice: r.dice, type: r.type, label: r.label.replace(/\s*\(.*$/, ""), spend: r.spend }));
+          const chosen = oneOfEach(avail.filter((r) => !r.slot && want.includes(r.id)));
+          for (const r of chosen.filter((x) => x.spend && !(x.left > 0))) riderNotes.push(`${r.label.replace(/\s*\(.*$/, "")}: none left, so it wasn't added.`);
+          action.onHit = chosen.filter((r) => !r.spend || r.left > 0).map((r) => ({ dice: r.dice, type: r.type, label: r.label.replace(/\s*\(.*$/, ""), spend: r.spend, effect: r.effect }));
           const sm = Math.round(Number(b.smite)) || 0, sl = sheet.slots?.[sm];
           if (sm >= 1 && sm <= 9 && avail.some((r) => r.slot) && sl && sl.max - sl.used > 0) { smiteLv = sm; action.onHit.push({ dice: smiteDice(sm), type: "radiant", label: "Divine Smite", vs: { kinds: ["undead", "fiend"], dice: "1d8", label: "Smite against undead or a fiend" } }); }
           riderBox = { key, raw, sheet };
@@ -1571,10 +1577,16 @@ export default async (req) => {
         if (slotUsed) res.slotLeft = sh.slots[slotUsed].max - sh.slots[slotUsed].used;
       }
       const landed = res.shots.some((s) => s.outcome === "hit" || s.outcome === "crit");
-      if (riderBox && landed && (smiteLv || (action.onHit || []).some((x) => x.spend === "sup"))) {   // a smite's slot, a superiority die: spent only on a hit
+      for (const n of riderNotes) res.notes.push(n);
+      if (landed) for (const x of (action.onHit || []).filter((y) => y.effect)) {   // a Blade Flourish: what its die did besides damage
+        const hitShot = res.shots.find((s2) => s2.outcome === "hit" || s2.outcome === "crit"), part = hitShot?.damage?.parts?.find((p) => String(p.detail || "").startsWith(`${x.label}:`));
+        if (part) res.notes.push(flourishNote(x.effect, hitShot.outcome === "crit" ? Math.round(part.total / 2) : part.total));
+      }
+      const spends = [...new Set((action.onHit || []).filter((x) => x.spend).map((x) => x.spend))];
+      if (riderBox && landed && (smiteLv || spends.length)) {   // a smite's slot, a superiority die, Bardic Inspiration: spent only on a hit
         const sh = riderBox.sheet;
         if (smiteLv && sh.slots?.[smiteLv]) sh.slots[smiteLv].used += 1;
-        if ((action.onHit || []).some((x) => x.spend === "sup")) { sh.char.cls ||= { used: {}, raging: false }; sh.char.cls.used ||= {}; sh.char.cls.used.sup = (Number(sh.char.cls.used.sup) || 0) + 1; }
+        for (const k of spends) { sh.char.cls ||= { used: {}, raging: false }; sh.char.cls.used ||= {}; sh.char.cls.used[k] = (Number(sh.char.cls.used[k]) || 0) + 1; }
         const out = { ...cleanSheet(sh), rev: (sh.rev || 0) + 1 };
         await store.setJSON(riderBox.key, riderBox.raw?.name ? { ...out, name: riderBox.raw.name } : out);
         if (smiteLv) res.notes.push(`Divine Smite used a level ${smiteLv} spell slot.`);

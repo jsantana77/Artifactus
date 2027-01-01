@@ -128,9 +128,11 @@ export function openActionDialog(o) {
     <div class="acttargets" data-targets>${area && o.place ? `<p class="aoeplace"><button type="button" class="btn small primary" data-place>Place the ${esc(areaLabel(area))} on the map</button> <span class="hint">Everyone inside is ticked.</span></p>` : ""}<p class="hint" style="margin:.2rem 0">Choose who it is aimed at. You can pick more than one.</p>${targetRows || '<p class="empty">There is nothing on the map to aim at.</p>'}</div>
     ${o.dm && o.share ? `<label class="check" style="margin-top:.5rem"><input type="checkbox" data-share ${o.share.get() ? "checked" : ""}> Players see these rolls</label>` : ""}
     ${o.dm && o.rig && (attackish || saveish) ? `<div class="rigrow" title="Decide how it goes. The dice still show an ordinary roll to everyone else."><span class="riglbl">Outcome</span><div class="seg mini" role="group" aria-label="Outcome">${[["", "Dice decide"], ["works", rigLabels[0]], ["fails", rigLabels[1]]].map(([k, l]) => `<button type="button" data-rig="${k}" aria-pressed="${k === ""}">${l}</button>`).join("")}</div></div>` : ""}
-    ${o.kind === "attack" && o.riders?.available?.length ? `<fieldset class="actriders"><legend>If it hits, also add</legend>${o.riders.available.map((r) => (r.slot
+    ${o.kind === "attack" && o.riders?.available?.length ? `<fieldset class="actriders"><legend>If it hits, also add</legend>${o.riders.available.filter((r, i, all) => !r.group || all.findIndex((x) => x.group === r.group) === i).map((r) => (r.slot
       ? `<label class="cf"><span>Divine Smite</span><select data-rsmite><option value="0">No smite</option>${[1, 2, 3, 4, 5].filter((l) => o.slots?.[l] && o.slots[l].max - o.slots[l].used > 0).map((l) => `<option value="${l}" ${o.riders.smite === l ? "selected" : ""}>Level ${l} slot: ${smiteDice(l)} radiant (+1d8 vs undead and fiends)</option>`).join("")}</select></label>`
-      : `<label class="check"><input type="checkbox" data-rid="${esc(r.id)}" ${(o.riders.on || []).includes(r.id) ? "checked" : ""}> ${esc(r.label)}</label>`)).join("")}
+      : r.group   // (one of a group: the Blade Flourishes)
+      ? `<label class="cf"><span>Blade Flourish <small>(once a turn)</small></span><select data-rgroup><option value="">No flourish</option>${o.riders.available.filter((x) => x.group === r.group).map((x) => `<option value="${esc(x.id)}" ${(o.riders.on || []).includes(x.id) ? "selected" : ""} ${x.spend && !(x.left > 0) ? "disabled" : ""}>${esc(x.label)}${x.spend ? ` · ${x.left > 0 ? `${x.left} left` : "none left"}` : ""}</option>`).join("")}</select></label>`
+      : `<label class="check"><input type="checkbox" data-rid="${esc(r.id)}" ${(o.riders.on || []).includes(r.id) ? "checked" : ""} ${r.spend && !(r.left > 0) ? "disabled" : ""}> ${esc(r.label)}${r.spend ? ` <small>(${r.left > 0 ? `${r.left} left` : "none left"})</small>` : ""}</label>`)).join("")}
       <p class="hint">Added to the damage only on a hit (doubled with it on a critical hit); a smite's slot or a superiority die is only spent on a hit.</p></fieldset>` : ""}
     <p class="msg bad" data-warn role="alert"></p>
     <div class="dlg-actions"><button type="button" class="btn" data-cancel>Cancel</button><button type="button" class="btn primary" data-go>${o.kind === "attack" ? "Attack" : "Cast"}</button></div>
@@ -158,7 +160,7 @@ export function openActionDialog(o) {
     go.disabled = true;
     dlg.querySelector("[data-warn]").textContent = "";
     try {
-      const riders = [...dlg.querySelectorAll("[data-rid]:checked")].map((i) => i.dataset.rid), smite = Number(dlg.querySelector("[data-rsmite]")?.value) || 0;
+      const riders = [...[...dlg.querySelectorAll("[data-rid]:checked")].map((i) => i.dataset.rid), ...[...dlg.querySelectorAll("[data-rgroup]")].map((x) => x.value).filter(Boolean)], smite = Number(dlg.querySelector("[data-rsmite]")?.value) || 0;
       const out = await o.send({ kind: o.kind, ref: o.ref, targets, mode: attackish ? mode : "normal", slot: leveled ? slot : undefined, visible: o.dm ? !!o.share?.get() : undefined, ...(riders.length || smite ? { riders, smite } : {}), ...(rig ? { rig } : {}) });
       const res = out.result;
       // wild magic: a surge that already happened (Tides of Chaos, a check the campaign always rolls), or the chance to roll for one

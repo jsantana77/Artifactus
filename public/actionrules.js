@@ -37,17 +37,29 @@ export function parseDiceExpr(expr) {
 }
 
 /* Roll a formula. `rng(n)` gives a whole number from 1 to n. A critical hit doubles the dice, never the bonus. */
-export function rollDice(expr, rng, { crit = false } = {}) {
+/* gwf: Great Weapon Fighting on these dice: "reroll" (2014: a 1 or 2 is rolled again, once, and the new roll kept) or "min3"
+   (2024: a 1 or 2 counts as 3). */
+export function rollDice(expr, rng, { crit = false, gwf = "" } = {}) {
   const p = parseDiceExpr(expr);
   if (!p) throw new Error(`"${expr}" isn't a dice formula.`);
   let total = p.flat;
   const bits = [];
   for (const d of p.dice) {
     const n = d.n;   // (a critical hit doubles the total below, not the dice)
-    const rolls = Array.from({ length: n }, () => rng(d.sides));
+    const shown = [];
+    const rolls = Array.from({ length: n }, () => {
+      const r = rng(d.sides);
+      if (gwf && d.sign > 0 && r <= 2) {
+        const v = gwf === "min3" ? 3 : rng(d.sides);
+        shown.push(`${r}→${v}`);
+        return v;
+      }
+      shown.push(String(r));
+      return r;
+    });
     const sum = rolls.reduce((a, b) => a + b, 0);
     total += d.sign * sum;
-    bits.push(`${d.sign < 0 ? "-" : ""}${n}d${d.sides} [${rolls.join(", ")}]`);
+    bits.push(`${d.sign < 0 ? "-" : ""}${n}d${d.sides} [${shown.join(", ")}]`);
   }
   const detail = bits.join(" + ").replace(/\+ -/g, "- ") + (p.flat ? (p.flat > 0 ? ` + ${p.flat}` : ` - ${Math.abs(p.flat)}`) : "");
   return crit ? { total: total * 2, detail: `(${detail}) × 2 critical` } : { total, detail };   // this table's rule: roll it, then double it
@@ -301,7 +313,8 @@ function resolveActionCore({ actor, action, targets, rng, mode = "normal", slot 
       const outcome = !hasRoll ? "none" : critHit ? "crit" : roll.nat === 1 ? "miss" : unknown ? "unknown" : hit ? "hit" : "miss";
       const shot = { target: t.id, roll, outcome, damage: null };
       if (outcome === "hit" || outcome === "crit" || outcome === "unknown" || !hasRoll) {
-        const parts = (a.damage || []).filter((d) => parseDiceExpr(d.dice)).map((d) => ({ type: d.type, ...rollDice(d.dice, rng, { crit: outcome === "crit" }) }));
+        const parts = (a.damage || []).filter((d) => parseDiceExpr(d.dice)).map((d) => ({ type: d.type, ...rollDice(d.dice, rng, { crit: outcome === "crit", gwf: a.gwf || "" }) }));   // (Great Weapon Fighting: the weapon's own dice)
+        if (a.gwf && parts.some((p) => /→/.test(p.detail))) parts[0].detail += ` (Great Weapon Fighting)`;
         if (outcome === "hit" || outcome === "crit") for (const x of a.onHit || []) {   // Sneak Attack, Divine Smite...: only on a hit
           if (!parseDiceExpr(x.dice)) continue;
           const r = rollDice(x.dice, rng, { crit: outcome === "crit" });

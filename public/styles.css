@@ -1720,7 +1720,7 @@ dialog.crask{width:min(94vw,720px)}
 .seapage{min-height:100vh}
 .seahead{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;padding:.7rem 1rem;border-bottom:1px solid var(--line);background:var(--panel)}
 .seahead h1{font-family:var(--serif);font-size:1.35rem;margin:0}
-.seahead a.btn{color:var(--text);text-decoration:none;display:inline-flex;align-items:center}
+.seahead a.btn,.top a.btn{color:var(--text);text-decoration:none;display:inline-flex;align-items:center}
 .seaadd .row select,.shipdo select,.foerow select,.shipcard .guns select{width:auto;flex:0 1 auto;max-width:100%}
 .seaadd .row input[data-newname]{flex:1 1 12rem;width:auto}
 .seahead h1 small{color:var(--mute);font-size:.95rem}
@@ -1791,3 +1791,9 @@ input.tiny{width:4.2rem}
 .sea .stlist small{color:var(--mute)}
 .sea .mystation{background:var(--panel2);border:1px solid var(--brass);border-radius:10px;padding:.6rem .7rem;margin:.5rem 0}
 .sea .seaplog{max-height:14rem}
+
+/* fighting styles (class features) */
+.styles{margin:.4rem 0 .6rem;display:grid;gap:.2rem}
+.stylerow .cf{margin-bottom:.1rem}
+.stylerow .hint{margin:.1rem 0 .4rem}
+.gown select[data-rgroup]{max-width:100%}

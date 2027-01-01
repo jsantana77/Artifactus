@@ -13,6 +13,7 @@ import { subclassEffects } from "./subeffects.js";
      shield and focus: equipped, focusDc (a magic focus's bonus also raises the spell save DC) }
    `from` is the inventory item it came from, when the DM gave it. */
 import { effAbilities, ABK, raceView } from "./races.js";
+import { styleIds, gwfMode } from "./styles.js";
 import { lycAc } from "./lycan.js";
 
 export const DTYPES = ["acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison", "psychic", "radiant", "slashing", "thunder"];
@@ -117,6 +118,7 @@ function cleanGear0(g) {
     out.atkMisc = int(g?.atkMisc, -10, 10);
     out.dmgMisc = int(g?.dmgMisc, -10, 10);
     if (g?.power === false) out.power = false;   // the player turned Sharpshooter's or Great Weapon Master's −5/+10 off for this weapon
+    if (g?.duel === false) out.duel = false;     // ...or Dueling's +2 (they hold a second weapon with it)
   } else {
     out.equipped = g?.equipped !== false;
     if (kind === "focus") { out.base = FOCI.some((f) => f.id === g?.base) ? g.base : "other"; out.focusDc = !!g?.focusDc; }
@@ -170,14 +172,22 @@ export function gearAttack(c, g) {
   // Sharpshooter (ranged) and Great Weapon Master (heavy melee), 2014 rules: −5 to hit, +10 damage, unless switched off on this weapon
   const powerFeat = g.prof === false ? "" : ft.sharpshooter && w.type === "ranged" ? "Sharpshooter" : ft.gwm14 && w.type === "melee" && w.props.includes("heavy") ? "Great Weapon Master" : "";   // (only with a weapon they're proficient with)
   const powerOn = !!powerFeat && g.power !== false;
-  const bonus = m + (g.prof !== false ? P : 0) + magic + (Number(g.atkMisc) || 0) + (w.type === "ranged" && ft.archery ? 2 : 0) + (powerOn ? -5 : 0);   // (the Archery fighting style)
+  const styles = styleIds(c), archery = w.type === "ranged" && (ft.archery || styles.has("archery"));
+  const bonus = m + (g.prof !== false ? P : 0) + magic + (Number(g.atkMisc) || 0) + (archery ? 2 : 0) + (powerOn ? -5 : 0);   // (the Archery fighting style)
   const cx = classEffects(c);
-  const db = m + magic + (Number(g.dmgMisc) || 0) + (powerOn ? 10 : 0) + (ft.gwm24 && w.props.includes("heavy") ? P : 0) + (cx.raging && w.type === "melee" && abil === "str" ? cx.rageDmg : 0);   // (Rage)
+  // Fighting styles: Dueling (+2 with a one-handed melee weapon, unless switched off on this weapon because they hold a second one);
+  // Great Weapon Fighting (two-handed melee weapons: 1s and 2s on the damage dice, worked out when the damage is rolled)
+  const canDuel = styles.has("dueling") && w.type === "melee" && !w.props.includes("twohanded"), duel = canDuel && g.duel !== false;
+  const gwf = w.type === "melee" && w.props.includes("twohanded") ? gwfMode(c) : "";
+  const db0 = m + magic + (Number(g.dmgMisc) || 0) + (powerOn ? 10 : 0) + (ft.gwm24 && w.props.includes("heavy") ? P : 0) + (cx.raging && w.type === "melee" && abil === "str" ? cx.rageDmg : 0);   // (Rage)
+  const db = db0 + (duel ? 2 : 0);
   const parts = [{ dice: withBonus(w.dice, db), type: w.dtype }, ...(g.extra || []).map((e) => ({ dice: e.dice, type: e.type })), ...(cx.smite && w.type === "melee" ? [{ dice: "1d8", type: "radiant" }] : [])];   // (Improved Divine Smite)
   const damage = parts.map((p) => `${p.dice} ${p.type}`).join(" + ");          // what is rolled (and what the server reads)
   const shown = parts.map((p) => `${showDice(p.dice)} ${p.type}`).join(" + ");  // what is shown
-  const vers = w.props.includes("versatile") && w.vers ? `${withBonus(w.vers, db)} ${w.dtype} with two hands` : "";
-  return { id: g.id, name: g.name, abil, power: powerFeat ? { feat: powerFeat, on: powerOn } : null, bonus, bonusText: `${bonus >= 0 ? "+" : "−"}${Math.abs(bonus)}`, damage, shown, parts, vers, w, mastery: w.mastery };
+  const vers = w.props.includes("versatile") && w.vers ? `${withBonus(w.vers, db0)} ${w.dtype} with two hands` : "";   // (Dueling is one-handed)
+  const styleNotes = [archery ? "Archery +2 to hit" : "", duel ? "Dueling +2 damage" : "", gwf ? `Great Weapon Fighting: damage dice of 1 or 2 ${gwf === "min3" ? "count as 3" : "are rolled again"}` : ""].filter(Boolean);
+  return { id: g.id, name: g.name, abil, power: powerFeat ? { feat: powerFeat, on: powerOn } : null, bonus, bonusText: `${bonus >= 0 ? "+" : "−"}${Math.abs(bonus)}`, damage, shown, parts, vers, w, mastery: w.mastery,
+    duel: canDuel ? { on: duel } : null, gwf, styleNotes };
 }
 
 /* What equipped shields and foci add: AC, and the spell attack and save DC bonuses. (Only the best of each counts.) */
@@ -216,14 +226,15 @@ export function acOf(c) {
     if (!best || v > best.v) best = { v, g, a, d, m };
   }
   const natOpt = rn ? (() => { const m = rn.add ? modOf(ab[rn.add]) : 0; return { v: rn.base + m, p: [`${rn.base} ${rn.name}`, ...(rn.add ? [`${sgn(m)} ${rn.add === "con" ? "Con" : "Dex"}`] : [])] }; })() : null;
-  const armored = best ? best.v + (ft.defense ? 1 : 0) : -Infinity;
+  const defense = ft.defense || styleIds(c).has("defense");   // (the Defense fighting style: +1 in armor)
+  const armored = best ? best.v + (defense ? 1 : 0) : -Infinity;
   let base;
   if (best && !(natOpt && natOpt.v > armored)) {
     base = armored;
     parts.push(`${best.a.ac} ${best.a.name}`);
     if (best.d) parts.push(`${sgn(best.d)} Dex${best.a.dex === "max2" && dex > 2 ? " (max 2)" : ""}`);
     if (best.m) parts.push(`+${best.m} magic`);
-    if (ft.defense) parts.push("+1 Defense");
+    if (defense) parts.push("+1 Defense");
     if (!best.g.light && best.a.str && (Number(ab.str) || 10) < best.a.str) notes.push(`${best.g.name} needs Strength ${best.a.str}: your speed drops by 10 ft.`);
     if (!best.g.light && best.a.stealth) notes.push(`${best.g.name}: disadvantage on Stealth checks.`);
   } else {
@@ -275,9 +286,9 @@ export function syncGearFromItems(c, items) {
     const want = cleanGear({ ...it.gear, id: `inv${idOk(it.id)}`.slice(0, 24), from: it.id, name: it.name || it.gear.name });   // (the item's name: "Dawnbreaker", not "Longsword +3")
     const have = c.gear.find((g) => g.from === it.id);
     if (!have) { c.gear.push(want); changed = true; continue; }
-    const keep = { equipped: have.equipped, prof: have.prof, abil: have.abil, power: have.power };
+    const keep = { equipped: have.equipped, prof: have.prof, abil: have.abil, power: have.power, duel: have.duel };
     const next = { ...want, id: have.id };
-    if (want.kind === "weapon") { next.prof = keep.prof; next.abil = keep.abil; if (keep.power === false) next.power = false; } else next.equipped = keep.equipped;
+    if (want.kind === "weapon") { next.prof = keep.prof; next.abil = keep.abil; if (keep.power === false) next.power = false; if (keep.duel === false) next.duel = false; } else next.equipped = keep.equipped;
     if (JSON.stringify(next) !== JSON.stringify(have)) { Object.keys(have).forEach((k) => delete have[k]); Object.assign(have, next); changed = true; }
   }
   const ids = new Set(given.map((it) => it.id));
