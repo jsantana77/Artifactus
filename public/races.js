@@ -388,8 +388,13 @@ const BREED = {
   herd: T("Herding Bark", "Bonus action: an ally within 30 ft who can hear you can use its reaction to move up to half its speed without provoking opportunity attacks. Proficiency bonus times per long rest."),
   dogged: T("Dogged", "Advantage on saves against being frightened."),
   coat: T("Winter Coat", "Resistance to cold damage; freezing weather doesn't trouble you."),
+  howl: T("Pack Howl", "Bonus action: you and up to your proficiency bonus in allies within 30 ft who can hear you gain temporary hit points equal to your proficiency bonus. Once per short or long rest."),
 };
 const dog = (id, breed, o) => add(id, "home", `Dogfolk (${breed})`, HB, { dv: 60, langs: DOGLANG, note: NOTEFLEX, ...o, traits: [...DOG, ...o.traits], choices: [FLEX, ...(o.choices || [])] });
+dog("h-dog-malamute", "Malamute", { sug: "+2 Str, +1 Con", res: ["cold"], skills: ["athletics"], traits: [
+  T("Arctic Coat", "Resistance to cold damage; a thick double coat keeps you comfortable in freezing weather and deep snow."),
+  T("Freight Hauler", "Proficiency in Athletics. You count as one size larger for carrying, pushing, dragging, lifting and pulling sleds and carts."),
+  BREED.howl] });
 dog("h-dog-bloodhound", "Bloodhound", { sug: "+2 Wis, +1 Con", skills: ["survival"], traits: [
   T("Tracker", "Proficiency in Survival. You can follow a trail by smell alone, even one a week old, and you remember any scent you've smelled before."), BREED.nose] });
 dog("h-dog-mastiff", "Mastiff", { sug: "+2 Str, +1 Con", hp: 1, traits: [
@@ -409,7 +414,8 @@ dog("h-dog-mutt", "Mixed Breed", { sug: "+2 and +1 wherever you like", size: "Me
   choices: [skillPick("skills", "Best of Both: a skill", 1), { key: "breed", kind: "opt", label: "Best of Both: a trait from another breed", options: [
     { id: "nose", label: "Nose for the Hidden (Bloodhound)", trait: BREED.nose }, { id: "guard", label: "Guardian's Stance (Mastiff)", trait: BREED.guard },
     { id: "sprint", label: "Coursing Sprint (Greyhound)", trait: BREED.sprint }, { id: "herd", label: "Herding Bark (Shepherd)", trait: BREED.herd },
-    { id: "dogged", label: "Dogged (Terrier)", trait: BREED.dogged }, { id: "coat", label: "Winter Coat (Husky)", trait: BREED.coat, res: "cold" }] }] });
+    { id: "dogged", label: "Dogged (Terrier)", trait: BREED.dogged }, { id: "coat", label: "Winter Coat (Husky)", trait: BREED.coat, res: "cold" },
+    { id: "howl", label: "Pack Howl (Malamute)", trait: BREED.howl }] }] });
 dog("h-dog-underworld", "Underworld Hound", { sug: "+2 Wis, +1 Con", dv: 120, res: ["necrotic"], traits: [
   T("Kin of Cerberus", "Your line descends from the three-headed hound that guards the gates of the dead. Darkvision 120 ft."),
   T("Death's Hound", "Resistance to necrotic damage."),
