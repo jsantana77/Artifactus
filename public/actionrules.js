@@ -187,7 +187,7 @@ export function pcFromSheet(sheet) {
   const prof = profBonus(level);
   const save = {};
   const sv = effSaves(c), cx = classEffects(c);   // (with Resilient's, and a paladin's Aura of Protection)
-  for (const k of ABIL) save[k] = modOf(ab[k]) + (sv[k] ? prof : 0) + (cx.auraProt ? Math.max(1, modOf(ab.cha)) : 0);
+  for (const k of ABIL) save[k] = modOf(ab[k]) + (sv[k] ? prof : 0) + (cx.auraProt ? Math.max(1, modOf(ab.cha)) : 0) + (cx.darkAug && ["str", "dex", "con"].includes(k) ? Math.max(1, modOf(ab.int)) : 0);   // (a blood hunter's Dark Augmentation)
   const cast = ABIL.includes(c.cast) ? c.cast : "";
   const fx = gearEffects(c);   // an equipped shield and magic focus
   const acr = acOf(c);   // (worked out from armor when it's set to, otherwise what they typed plus a shield)

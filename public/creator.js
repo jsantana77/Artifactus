@@ -99,6 +99,28 @@ export const CLASS_GUIDE = {
     level: "Lots of choices", prio: ["int", "con", "dex", "wis", "cha", "str"], saves: ["int", "wis"], cast: "int",
     why: { int: "your psionic powers", con: "hit points and holding concentration", dex: "Armor Class and acting first" },
     skills: S2(2, ["arcana", "history", "insight", "investigation", "medicine", "perception", "persuasion"]) },
+  // Homebrew and third-party classes (check with your DM before picking one)
+  "Blood Hunter": { role: "A monster hunter who trades their own blood for power (Matthew Mercer's homebrew class).", play: "Light a Crimson Rite on your weapon, then curse and brand the monsters you hunt.", like: "gothic monster hunting, risky power and fighting the things that go bump in the night",
+    level: "Some choices", prio: ["str", "con", "int", "dex", "wis", "cha"], saves: ["dex", "int"], cast: "",
+    styles: [{ id: "str", label: "Heavy weapons (Strength)", prio: ["str", "con", "int", "dex", "wis", "cha"] },
+      { id: "dex", label: "Bows or finesse weapons (Dexterity)", prio: ["dex", "con", "int", "wis", "str", "cha"] }],
+    why: { str: "attacks and damage with heavy weapons", dex: "attacks with bows and finesse weapons, and Armor Class", con: "hit points: your rites and curses cost blood", int: "your blood curses and brands (and spells in the Order of the Profane Soul)" },
+    skills: S2(3, ["acrobatics", "arcana", "athletics", "history", "insight", "investigation", "religion", "survival"]) },
+  "Force Wielder": { role: "A warrior-mystic who moves things with their mind and fights with a blade of energy (a homebrew class).", play: "Fight unarmored with speed and force powers, spending Force Points to push, stun and deflect.", like: "a fast, acrobatic melee fighter with a mystical side",
+    level: "Some choices", prio: ["dex", "wis", "con", "str", "int", "cha"], saves: ["wis", "dex"], cast: "",
+    why: { dex: "your attacks, damage and Armor Class", wis: "your Armor Class and the DC of your force powers", con: "hit points to stay in melee" },
+    skills: S2(2, ["acrobatics", "history", "insight", "investigation", "perception", "persuasion", "religion"]) },
+  "Lingering Soul": { role: "A ghost who stays behind after death to finish what they started (Matthew Mercer's homebrew class). Usually taken when a character dies: they come back as a lingering soul a level below where they were. Ask your DM first.", play: "Drift through walls, possess enemies and allies, and fight with your calling's ghostly powers.", like: "playing on after your character dies, and strange, spooky tactics",
+    level: "Lots of choices", prio: ["cha", "dex", "con", "wis", "int", "str"], saves: ["con"], cast: "",
+    styles: [{ id: "str", label: "Poltergeist: hurl objects and weapons", prio: ["str", "dex", "con", "int", "wis", "cha"] },
+      { id: "dex", label: "Wraith: claws that drain life", prio: ["dex", "con", "cha", "int", "wis", "str"] },
+      { id: "cha", label: "Spirit Guardian: protect and heal the living", prio: ["cha", "con", "dex", "wis", "int", "str"] }],
+    why: { cha: "your possessions and a Spirit Guardian's or Wraith's Aspect", dex: "Armor Class, and a Poltergeist's or Wraith's Aspect", con: "hit points (you have few)", str: "a Poltergeist's Aspect" },
+    skills: S2(3, ["history", "insight", "intimidation", "investigation", "perception", "religion", "sleight", "stealth"]) },
+  "Polar Werebear": { role: "A cursed bear-person who changes under the full moon (a homebrew class, levels 1 to 12).", play: "Shrug off hits with tough hide, roar enemies into fleeing, and maul them in bear form.", like: "being big, tough and scary, and a curse to wrestle with",
+    level: "Easy to learn", prio: ["str", "con", "dex", "wis", "cha", "int"], saves: ["str", "con"], cast: "",
+    why: { str: "attacks and damage", con: "hit points and uses of Ferocious Roar", dex: "Armor Class and acting first" },
+    skills: S2(2, ["acrobatics", "athletics", "intimidation", "nature", "survival"]) },
 };
 const CLASSES = Object.keys(CLASS_GUIDE);
 const dieOf = (cls) => classInfo(cls)?.die || 8;
@@ -158,7 +180,8 @@ const WHY_FEAT = {
 const ORIGIN24 = { Barbarian: ["tough", "savage-attacker", "alert"], Bard: ["musician", "lucky", "alert"], Cleric: ["healer", "lucky", "alert"], Druid: ["healer", "magic-initiate", "alert"],
   Fighter: ["savage-attacker", "tough", "alert"], Monk: ["tavern-brawler", "alert", "lucky"], Paladin: ["tough", "savage-attacker", "alert"], Ranger: ["alert", "lucky", "magic-initiate"],
   Rogue: ["alert", "skilled", "lucky"], Sorcerer: ["alert", "lucky", "magic-initiate"], Warlock: ["alert", "lucky", "magic-initiate"], Wizard: ["alert", "lucky", "magic-initiate"],
-  Artificer: ["crafter", "alert", "lucky"], Psion: ["alert", "lucky", "magic-initiate"] };
+  Artificer: ["crafter", "alert", "lucky"], Psion: ["alert", "lucky", "magic-initiate"],
+  "Blood Hunter": ["tough", "savage-attacker", "alert"], "Force Wielder": ["alert", "lucky", "tough"], "Lingering Soul": ["alert", "lucky", "skilled"], "Polar Werebear": ["tough", "savage-attacker", "alert"] };
 /* Feats to aim for later (level 4 and up, or a 2014 Variant Human's first feat), by class and fighting style. g = 2024 list, p = 2014 lists. */
 const LATER = {
   Barbarian: { g: ["great-weapon-master", "polearm-master", "sentinel"], p: ["great-weapon-master", "sentinel", "polearm-master", "tough"] },
@@ -176,6 +199,11 @@ const LATER = {
   Wizard: { g: ["war-caster", "resilient", "fey-touched"], p: ["war-caster", "resilient", "lucky", "telekinetic"] },
   Artificer: { g: ["war-caster", "resilient", "fey-touched"], p: ["war-caster", "resilient", "lucky", "fey-touched"] },
   Psion: { g: ["war-caster", "resilient", "telekinetic"], p: ["war-caster", "resilient", "lucky", "telekinetic"] },
+  "Blood Hunter": { g: ["great-weapon-master", "sentinel", "durable"], p: ["great-weapon-master", "sentinel", "tough", "lucky"],
+    dex: { g: ["sharpshooter", "crossbow-expert", "piercer"], p: ["sharpshooter", "crossbow-expert", "alert", "lucky"] } },
+  "Force Wielder": { g: ["speedy", "sentinel", "resilient"], p: ["mobile", "sentinel", "lucky", "resilient"] },
+  "Lingering Soul": { g: ["resilient", "telekinetic", "skulker"], p: ["resilient", "telekinetic", "lucky", "tough"] },
+  "Polar Werebear": { g: ["great-weapon-master", "sentinel", "durable"], p: ["great-weapon-master", "sentinel", "tough", "lucky"] },
 };
 /* Racial feats (2014, Xanathar's) a race may take, and when they're worth suggesting. */
 const RACE_FEATS = [
@@ -665,7 +693,7 @@ export function openCreator({ doc = document, store, charOf, hpPlan = null, key 
       const t = totals(w, true), e = raceOf(w), g = guide(w), have = grantedSkillSet(w);
       const allSkills = [...new Set([...have, ...w.skillsCls, ...w.skillsBg])];
       const draftChar = { abilities: Object.fromEntries(ABK.map((k) => [k, t[k] ?? 10])) };
-      const hp = dieOf(w.cls) + mod(draftChar.abilities.con) + (e?.hp || 0) + (w.feats.some((f) => /-tough$/.test(f.fid)) ? 2 : 0);
+      const hp = (classInfo(w.cls)?.first || dieOf(w.cls)) + mod(draftChar.abilities.con) + (e?.hp || 0) + (w.feats.some((f) => /-tough$/.test(f.fid)) ? 2 : 0);
       const names = w.rules === "2024" ? BACKGROUNDS["2024"].map((b) => b.name) : BACKGROUNDS["2014"].map((b) => b.name);
       return `<p class="crlead">Here's your character. Give your background a name if you like, choose an alignment, and press <b>Make my character</b> to fill in your sheet.</p>
         <div class="crsummary">

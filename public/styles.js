@@ -1,5 +1,5 @@
 /* Fighting styles: which classes get one and when, the choice kept on the character (char.styles = { Fighter: "defense",
-   Champion: "archery", Paladin: "", Ranger: "", Swords: "dueling" }), and the ones the app applies by itself (Archery, Defense,
+   Champion: "archery", Paladin: "", Ranger: "", Swords: "dueling", BloodHunter: "gwf" }), and the ones the app applies by itself (Archery, Defense,
    Dueling, Great Weapon Fighting, Thrown Weapon Fighting, Superior Technique). Styles from feats count too: the 2024 Fighting
    Style feats and Fighting Initiate. Short summaries in plain words, not the books' text.
    Nothing here touches a page, and it needs no other rules module that could need it back, so any of them can use it. */
@@ -43,6 +43,7 @@ export function styleSlots(c) {
     if (cls === "Paladin" && lv >= 2) out.push({ key: "Paladin", label: "Paladin, level 2", options: opts(PALADIN, ANY24) });
     if (cls === "Ranger" && lv >= 2) out.push({ key: "Ranger", label: "Ranger, level 2", options: opts(RANGER, ANY24) });
     if (cls === "Bard" && /swords/i.test(sub) && lv >= 3) out.push({ key: "Swords", label: "College of Swords, level 3", options: opts(["dueling", "twf"]) });
+    if (cls === "Blood Hunter" && lv >= 2) out.push({ key: "BloodHunter", label: "Blood Hunter, level 2", options: opts(["archery", "dueling", "gwf", "twf"]) });
   }
   return out;
 }
@@ -69,6 +70,6 @@ export function gwfMode(c) {
 /* What the server keeps. */
 export function cleanStyles(x) {
   const out = {};
-  for (const k of ["Fighter", "Champion", "Paladin", "Ranger", "Swords"]) if (STYLE_INFO[x?.[k]]) out[k] = x[k];
+  for (const k of ["Fighter", "Champion", "Paladin", "Ranger", "Swords", "BloodHunter"]) if (STYLE_INFO[x?.[k]]) out[k] = x[k];
   return out;
 }

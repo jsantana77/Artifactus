@@ -162,6 +162,80 @@ const RAW = `
 11 Mystic Arcanum: One 6th-level spell once per long rest (7th at 13th, 8th at 15th, 9th at 17th).
 20 Eldritch Master: Regain your Pact Magic slots by pleading with your patron, once per long rest.
 
+# Blood Hunter
+1 Hunter's Bane: Advantage on Survival checks to track fey, fiends and undead, and on Intelligence checks about them. Your hemocraft save DC is 8 + proficiency + Intelligence.
+1 Blood Maledict: Know a blood curse (another at 6th, 10th, 14th and 18th) to lay with a bonus action or reaction; amplify it by losing a roll of your hemocraft die in hit points. Uses come back on a short rest (2 at 6th, 3 at 13th, 4 at 17th).
+2 Fighting Style: Archery, Dueling, Great Weapon Fighting or Two-Weapon Fighting.
+2 Crimson Rite: Bonus action: lose a roll of your hemocraft die in hit points to wreathe a weapon in a rite (Flame, Frozen or Storm) until a rest: its hits add a hemocraft die of that type. A second primal rite at 7th, and an esoteric one at 14th (Dead, Oracle or Roar).
+3 Blood Hunter Order: Your order (subclass).
+4 Ability Score Improvement: Raise ability scores, or take a feat (also at 8, 12, 16 and 19).
+5 Extra Attack: Attack twice when you take the Attack action.
+6 Brand of Castigation: Once per short rest, brand a creature your rite damages: you always know where it is, and it takes psychic damage equal to your Intelligence modifier whenever it damages you or someone within 5 ft of you.
+9 Grim Psychometry: Advantage on History checks about the dark past of an object you touch or a place you're in.
+10 *Dark Augmentation: +5 ft speed, and add your Intelligence modifier to Strength, Dexterity and Constitution saves.
+13 Brand of Tethering: Your brand deals twice your Intelligence modifier; the branded creature can't Dash, and trying to teleport or leave the plane costs it 4d6 psychic and a Wisdom save, or it fails.
+14 Hardened Soul: Advantage on saves against being charmed or frightened.
+20 Sanguine Mastery: Once a turn, reroll a hemocraft die and keep either roll; a critical hit with your rite weapon gives back a use of Blood Maledict.
+
+# Force Wielder
+1 *Unarmored Defense: Without armor or a shield your AC is 10 + Dexterity + Wisdom.
+1 Force Powers: Unarmored, with shortswords and light simple melee weapons: use Dexterity, roll your force die in place of their damage, and fling a small object 30 ft as a bonus action (force die + Wisdom bludgeoning).
+2 Force Points: Points equal to your level, back after a short rest with 30 minutes of meditation. Force Push (Strength save or twice your force die + Wisdom force damage and pushed), Defensive Field (Dodge as a bonus action), Force Dash (Dash or Disengage as a bonus action, jumps doubled). Force save DC is 8 + proficiency + Wisdom.
+2 *Force Speed: +10 ft speed without armor or a shield (+15 at 6th, +20 at 10th, +25 at 14th, +30 at 18th); from 9th, run up walls and across liquids.
+2 Energy Saber: Optional: turn a longsword or shortsword into a hilt with a blade of fire that you can light and put out at will.
+3 Force Wielder Tradition: Your tradition (subclass).
+3 Deflect Missiles: Reaction: cut a ranged weapon hit's damage by 1d10 + Dexterity + your level, and for 1 Force Point throw it back.
+4 Ability Score Improvement: Raise ability scores, or take a feat (also at 8, 12, 16 and 19).
+4 Slow Fall: Reaction: cut falling damage by five times your level. Optional Quickened Healing: 2 Force Points and an action to heal a force die + Wisdom.
+5 Extra Attack: Attack twice when you take the Attack action.
+5 Force Stun: 1 Force Point and an action: Hold Person with no components.
+6 Force Adept: Your force abilities count as magical against resistance.
+7 Force Attunement: Dexterity saves against area damage: none on a success, half on a failure.
+7 Mind Tricks: 1 Force Point: Suggestion with no components.
+8 Telepathy: Sending, at will, with no components.
+10 Force Meditation: Action: end one effect charming or frightening you.
+13 Force Resistance: Immune to disease and poison.
+14 Force Soul: Proficiency in all saving throws; 1 Force Point rerolls a failed save.
+15 Mind Control: 4 Force Points: Dominate Person with no material components.
+18 Force Concealment: Reaction and 4 Force Points: invisible for a minute, resisting all but force damage; 8 Force Points: Astral Projection, alone.
+20 Force Master: Roll initiative with no Force Points left and regain 4.
+
+# Lingering Soul
+1 Spirit Binding: You're bound to an object or creature and must stay within 150 ft of it; if it's destroyed or slain, you drop to 0 hit points.
+1 Phantom Calling: Your calling (subclass), which sets your Aspect, the ability behind your features: save DC 8 + proficiency + Aspect, attack proficiency + Aspect.
+1 Ghostly Form: You're undead, glow dimly, can't carry or wear anything or need food; resist nonmagical bludgeoning, piercing and slashing (when not possessing), immune to poison and to being prone, grappled, restrained or petrified; move through creatures and objects, fall slowly, and fade (death saves) at 0 hit points.
+2 Possession: Bonus action: possess a creature within 5 ft (Charisma save). You take half the damage it takes, and your action can make it attack, Dash or Dodge.
+3 Consume Enchantment: An hour's ritual binds a magic item's enchantment to you (up to five, three attuned); weapon enchantments go on your attacks or your host's.
+4 Ability Score Improvement: Raise ability scores, or take a feat (also at 8, 12, 16 and 19).
+5 Pervade the Fallen: Possess a corpse within 5 ft for a minute, as a 1 hit point host.
+5 Unseen Passenger: Possess an unaware creature secretly (Stealth against its Perception); it can notice with Insight against your DC.
+7 Obfuscate: Reaction: halve an attack's damage against you (a quarter of your share while possessing).
+9 Xenoglossia: While possessing, make your host speak a short phrase, or spoil its verbal spell (Constitution save).
+10 Supernal Body: A fly speed equal to your speed, and Invisibility on yourself twice a day.
+13 Piercing Chill: Reaction: your host's attack has disadvantage.
+14 Ghastly Visage: Once per short rest, frighten creatures within 30 ft who see you (Wisdom save), and keep it going with your action.
+17 Eternal Spirit: No longer bound. Failing a third death save sends you to the Ethereal Plane for 24 hours instead of destroying you (−4 to rolls, easing each long rest).
+18 Possession Mastery: Your action takes total control of a living host until your next turn (a new Charisma save whenever it's hurt).
+20 Ravage Soul: Once per short rest, tear a host's soul out: 12d10 necrotic (Constitution save for half); under 50 hit points, it dies.
+
+# Polar Werebear
+1 The Beast Within: Resistance to cold. The full moon turns you into your werebear form (hybrid or full bear, chosen now) for an hour per level; you can't speak or cast verbal spells in it, and you hunger for raw meat after.
+1 Keen Senses: Proficiency in Perception, and advantage on Perception checks that use smell. Darkvision 150 ft.
+1 Kindred Spirit: Advantage on Animal Handling with bears, and speak with them in bear form.
+2 Iron Hide: Resistance to nonmagical, non-silvered bludgeoning damage.
+2 Ferocious Roar: One creature within 60 ft that hears you makes a DC 13 Wisdom save or is frightened and flees; uses equal to your Constitution modifier per long rest.
+3 Bear Body: Concentrate for a minute to change your mouth (bite 1d8 + 4 piercing) or hands (claws 2d6 + 4 slashing) for 30 minutes.
+5 You've Gained Control: Change into bear form as an action at any time (an hour per level), and back with an action.
+5 Steel Hide: Resistance to nonmagical, non-silvered piercing and slashing damage, and +2 maximum hit points.
+5 Animal Cunning: Immune to being charmed or frightened.
+6 Let It Out: In beast form, +2 to melee attack rolls and add Strength to damage.
+7 Kindred Harmony: Speak (and cast verbal spells) in bear form; friends within 60 ft have advantage on Wisdom saves while you're a bear.
+8 The Other Guy: Dropping to 0 hit points leaves you at 1 instead, Constitution modifier times per long rest.
+10 The Power Within: Immune to nonmagical, non-silvered bludgeoning, piercing and slashing damage.
+10 Bestial Strength: +2 Strength, and anything you swing is a weapon (1d6 + Strength bludgeoning).
+11 Wilderness Knowledge: Three uses per long rest of advantage on a Survival or Nature check.
+12 Bestial Sentinel: Opportunity attacks stop movement and ignore Disengage, and your reaction can strike someone attacking an ally.
+
 # Wizard
 1 Spellcasting: Wizard spells with Intelligence, from your spellbook.
 1 Arcane Recovery: Once a day on a short rest, regain spell slots totaling up to half your wizard level.
@@ -221,6 +295,29 @@ export function classResources(c, ab = c?.abilities || {}) {
     if (cls === "Wizard") add("recover", "Arcane Recovery", 1, "long");
     if (cls === "Artificer") add("genius", "Flash of Genius", lv >= 7 ? int : 0, "long");
     if (cls === "Rogue") add("luck", "Stroke of Luck", lv >= 20 ? 1 : 0, "short");
+    if (cls === "Blood Hunter") {
+      add("maledict", "Blood Maledict", step(lv, [[1, 1], [6, 2], [13, 3], [17, 4]]) + (/ghostslayer/i.test(sub || "") && lv >= 3 ? 1 : 0), "short");   // (+1 with Curse Specialist)
+      add("brand", "Brand of Castigation", lv >= 6 ? 1 : 0, "short");
+      if (/ghostslayer/i.test(sub || "")) add("ethereal", "Ethereal Step", step(lv, [[7, 1], [15, 2]]), "short");
+      if (/lycan/i.test(sub || "")) add("hybrid", "Hybrid Transformation", lv >= 18 ? 99 : step(lv, [[3, 1], [11, 2]]), "short", { unlimited: lv >= 18 });
+      if (/mutant/i.test(sub || "")) { add("mutagen", "Mutagens to brew (after a rest)", step(lv, [[3, 1], [7, 2], [15, 3]]), "short"); add("exalted", "Exalted Mutation", lv >= 18 ? int : 0, "long"); }
+      if (/profane/i.test(sub || "")) { add("revealed", "Revealed Arcana", lv >= 7 ? 1 : 0, "long"); add("unsealed", "Unsealed Arcana", lv >= 15 ? 1 : 0, "long"); }
+    }
+    if (cls === "Force Wielder") add("force", "Force Points", lv >= 2 ? lv : 0, "short", { pool: true });
+    if (cls === "Lingering Soul") {
+      const asp = Math.max(1, ...(/poltergeist/i.test(sub || "") ? ["str", "dex", "int"] : /wraith/i.test(sub || "") ? ["dex", "int", "cha"] : ["wis", "cha"]).map((k) => modOf(ab[k])));   // (the Aspect: the best of the calling's choices)
+      add("supinvis", "Invisibility (Supernal Body)", lv >= 10 ? 2 : 0, "long");
+      add("visage", "Ghastly Visage", lv >= 14 ? 1 : 0, "short");
+      add("ravage", "Ravage Soul", lv >= 20 ? 1 : 0, "short");
+      if (/spirit guardian/i.test(sub || "")) { add("mending", "Sympathetic Mending", step(lv, [[1, 2], [6, 3], [11, 4], [15, 5]]), "long"); add("emanation", "Consecrated Emanation", lv >= 11 ? 1 : 0, "short"); add("gtrans", "Guardian Transformation", lv >= 15 ? 1 : 0, "long"); }
+      if (/poltergeist/i.test(sub || "")) { add("phantasm", "Phantasmic Force", lv >= 11 ? asp : 0, "short"); add("torrent", "Torrent of Rage", lv >= 15 ? 1 : 0, "long"); }
+    }
+    if (cls === "Polar Werebear") {
+      const con = Math.max(1, modOf(ab.con));
+      add("roar", "Ferocious Roar", lv >= 2 ? con : 0, "long");
+      add("otherguy", "The Other Guy", lv >= 8 ? con : 0, "long");
+      add("wild3", "Wilderness Knowledge", lv >= 11 ? 3 : 0, "long");
+    }
   }
   if (styleIds(c).has("technique")) {   // the Superior Technique fighting style: one superiority die (a d6), added to a Battle Master's
     const sup = r.find((x) => x.key === "sup");
@@ -251,6 +348,13 @@ export function classEffects(c) {
     if (cls === "Bard" && lv >= 2) fx.jack = true;
     if (cls === "Paladin") { if (lv >= 6) fx.auraProt = true; if (lv >= 11) fx.smite = true; }
     if (cls === "Rogue" && lv >= 15) fx.saves.wis = true;
+    if (cls === "Blood Hunter" && lv >= 10) { fx.speed += 5; fx.speedFrom.push("Dark Augmentation"); fx.darkAug = true; }   // (+Int to Str, Dex and Con saves)
+    if (cls === "Force Wielder") {
+      if (!fx.unarmored) fx.unarmored = "wis";
+      const m = step(lv, [[2, 10], [6, 15], [10, 20], [14, 25], [18, 30]]);
+      if (m && !fx.speedFrom.includes("Unarmored Movement")) { fx.speed += m; fx.speedFrom.push("Force Speed"); }   // (doesn't stack with a monk's)
+      if (lv >= 14) fx.allSaves = true;   // (Force Soul)
+    }
   }
   return fx;
 }
@@ -265,13 +369,16 @@ export function classEffectText(fx, ab = {}) {
   if (fx.auraProt) out.push(`+${Math.max(1, modOf(ab.cha))} to all your saving throws (Aura of Protection)`);
   if (fx.smite) out.push("+1d8 radiant on melee weapon hits (Improved Divine Smite)");
   if (fx.allSaves) out.push("Proficiency in all saving throws");
+  if (fx.darkAug) out.push(`+${Math.max(1, modOf(ab.int))} to Strength, Dexterity and Constitution saves (Dark Augmentation)`);
   if (fx.saves.wis) out.push("Proficiency in Wisdom saving throws");
   if (fx.primal) out.push("+4 Strength and Constitution (to a maximum of 24)");
   return out;
 }
 
 /* ---------- what the server keeps ---------- */
-const KEYS = ["rage", "bardic", "channel", "sense", "hands", "cleanse", "wild", "wind", "surge", "indom", "sup", "ki", "sorc", "recover", "genius", "luck", "tides"];
+const KEYS = ["rage", "bardic", "channel", "sense", "hands", "cleanse", "wild", "wind", "surge", "indom", "sup", "ki", "sorc", "recover", "genius", "luck", "tides",
+  "maledict", "brand", "ethereal", "hybrid", "mutagen", "exalted", "revealed", "unsealed", "force", "supinvis", "visage", "ravage", "mending", "emanation", "gtrans", "phantasm", "torrent",
+  "roar", "otherguy", "wild3"];
 export function cleanCls(x) {
   const used = {};
   for (const k of KEYS) { const n = Math.round(Number(x?.used?.[k])); if (Number.isFinite(n) && n > 0) used[k] = Math.min(999, n); }

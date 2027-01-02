@@ -33,10 +33,12 @@ export function setClasses(ch, list) {
 
 /* The minimums: every group needs one of its abilities at 13 or more. */
 export const PREREQ = { Artificer: [["int"]], Barbarian: [["str"]], Bard: [["cha"]], Cleric: [["wis"]], Druid: [["wis"]], Fighter: [["str", "dex"]], Monk: [["dex"], ["wis"]],
-  Paladin: [["str"], ["cha"]], Ranger: [["dex"], ["wis"]], Rogue: [["dex"]], Sorcerer: [["cha"]], Warlock: [["cha"]], Wizard: [["int"]] };
+  Paladin: [["str"], ["cha"]], Ranger: [["dex"], ["wis"]], Rogue: [["dex"]], Sorcerer: [["cha"]], Warlock: [["cha"]], Wizard: [["int"]],
+  "Blood Hunter": [["str", "dex"], ["int"]], "Force Wielder": [["dex:15"], ["wis:15"]] };   // ("dex:15": a score other than 13)
 const AB = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
-export const prereqText = (cls) => (PREREQ[cls] || []).map((g) => g.map((k) => `${AB[k]} 13`).join(" or ")).join(" and ");
-export const meetsPrereq = (cls, ab) => (PREREQ[cls] || []).every((g) => g.some((k) => (Number(ab?.[k]) || 0) >= 13));
+const need = (x) => { const [k, n] = String(x).split(":"); return [k, Number(n) || 13]; };
+export const prereqText = (cls) => (PREREQ[cls] || []).map((g) => g.map((x) => { const [k, n] = need(x); return `${AB[k]} ${n}`; }).join(" or ")).join(" and ");
+export const meetsPrereq = (cls, ab) => (PREREQ[cls] || []).every((g) => g.some((x) => { const [k, n] = need(x); return (Number(ab?.[k]) || 0) >= n; }));
 
 /* Can this character take up `cls`? rules: { multiclass, mcPrereq } (missing means allowed and enforced). `approved` lists classes
    the DM has allowed anyway. Returns { ok, problems: [...], askable } (askable: only the minimums stand in the way). */

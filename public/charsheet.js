@@ -8,7 +8,7 @@ import { subclassEffects, subclassEffectText } from "./subeffects.js";
 import { subclassFeatures } from "./subfeatures.js";
 import { gearAttack, gearEffects, gearSummary, MASTERY, weaponOf, acOf } from "./gear.js";
 import { itemMetaHTML, addOwnItem, removeOwnItem, ITEMS_MAX } from "./npcgear.js";
-import { ridersFor, smiteDice, oneOfEach, flourishNote } from "./riders.js";
+import { ridersFor, smiteDice, oneOfEach, flourishNote, GROUP_LABEL } from "./riders.js";
 import { STYLE_INFO, styleSlots, styleIds } from "./styles.js";
 import { rollDice } from "./actionrules.js";
 import { openGearBuilder } from "./gearui.js";
@@ -79,18 +79,20 @@ export function hpPlan(c) {
   if (infos.some((x) => !x.info)) return null;
   const ab = effAbilities(c), con = Math.floor(((Number(ab.con) || 10) - 10) / 2);
   const extra = (raceView(c)?.hp || 0) + (subclassEffects(c).hpPerLevel || 0) + (featTotals(c).hpPerLevel || 0);
-  const levels = [];   // the hit die of every level, the first one first
-  infos.forEach((x, i) => { for (let k = 0; k < x.e.level; k++) levels.push(x.info.die); });
+  const levels = [], of = [];   // the hit die of every level, the first one first (and its class)
+  infos.forEach((x, i) => { for (let k = 0; k < x.e.level; k++) { levels.push(x.info.die); of.push(x.info); } });
   if (!levels.length) return null;
   const per = (v) => Math.max(1, v + con + extra);
-  const avg = levels.reduce((s, d, i) => s + per(i === 0 ? d : Math.floor(d / 2) + 1), 0);
+  const first = of[0].first || levels[0];   // (a polar werebear starts on 8)
+  const flat = list.some((e) => e.cls === "Polar Werebear" && e.level >= 5) ? 2 : 0;   // (Steel Hide)
+  const avg = flat + levels.reduce((s, d, i) => s + per(i === 0 ? first : of[i].avg || Math.floor(d / 2) + 1), 0);
   return {
     levels, con, extra, avg,
     roll(rng) {
       const rolls = levels.slice(1).map((d) => rng(d));
-      const total = per(levels[0]) + rolls.reduce((s, v) => s + per(v), 0);
-      const dice = [`${levels[0]} (level 1)`, ...rolls.map((v, i) => `d${levels[i + 1]}:${v}`)];
-      return { total, detail: `${dice.join(", ")}; ${con >= 0 ? "+" : "−"}${Math.abs(con)} Con${extra ? ` and +${extra}` : ""} a level` };
+      const total = flat + per(first) + rolls.reduce((s, v) => s + per(v), 0);
+      const dice = [`${first} (level 1)`, ...rolls.map((v, i) => `d${levels[i + 1]}:${v}`)];
+      return { total, detail: `${dice.join(", ")}; ${con >= 0 ? "+" : "−"}${Math.abs(con)} Con${extra ? ` and +${extra}` : ""} a level${flat ? "; +2 Steel Hide" : ""}` };
     },
   };
 }
@@ -109,7 +111,7 @@ function calcNum(key, c) {
   switch (type) {
     case "prof": return P;
     case "mod": return mod(ab[k]);
-    case "save": return mod(ab[k]) + (effSaves(c)[k] ? P : 0) + (cx.auraProt ? Math.max(1, mod(ab.cha)) : 0);
+    case "save": return mod(ab[k]) + (effSaves(c)[k] ? P : 0) + (cx.auraProt ? Math.max(1, mod(ab.cha)) : 0) + (cx.darkAug && ["str", "dex", "con"].includes(k) ? Math.max(1, mod(ab.int)) : 0);   // (Dark Augmentation)
     case "skill": {
       const s = SKILLS.find((x) => x[0] === k);
       return mod(ab[s[2]]) + P * (sk[k] || 0) + (!(sk[k] || 0) ? (sx.halfProf && ["str", "dex", "con"].includes(s[2]) ? Math.ceil(P / 2) : cx.jack ? Math.floor(P / 2) : 0) : 0);   // (Remarkable Athlete, Jack of All Trades)
@@ -253,6 +255,16 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
     if (lvOf("Rogue")) acts.push(`<button type="button" class="btn" data-act="sneak">Roll Sneak Attack (${sneakDice(lvOf("Rogue"))})</button>`);
     if (lvOf("Paladin") >= 2) acts.push(`<label class="cf smitelv"><span>Slot level</span><select data-smitelv>${[1, 2, 3, 4, 5].map((n) => `<option value="${n}">${n}</option>`).join("")}</select></label><button type="button" class="btn" data-act="smite">Roll Divine Smite</button>`);
     if (lvOf("Monk")) acts.push(`<span class="hint">Martial arts die: ${martialDie(lvOf("Monk"))}</span>`);
+    const hpb = 2 + Math.floor((Math.max(1, totalLevel(c)) - 1) / 4), hm = (k) => Math.floor(((Number(ab[k]) || 10) - 10) / 2), hsg = (n) => (n >= 0 ? `+${n}` : `−${Math.abs(n)}`);
+    const bh = lvOf("Blood Hunter"), fw = lvOf("Force Wielder"), ls = lvOf("Lingering Soul");
+    if (bh) acts.push(`<span class="hint">Hemocraft die: ${bh >= 17 ? "d10" : bh >= 11 ? "d8" : bh >= 5 ? "d6" : "d4"} · hemocraft save DC ${8 + hpb + hm("int")}</span>`);
+    if (fw) acts.push(`<span class="hint">Force die: ${fw >= 17 ? "d10" : fw >= 11 ? "d8" : fw >= 5 ? "d6" : "d4"} · force save DC ${8 + hpb + hm("wis")}</span>`);
+    if (ls) {   // the Aspect: the best of the calling's abilities (the player chose one; the best is the likely one)
+      const e = classList(c).find((x) => x.cls === "Lingering Soul"), sub = String(e?.sub || "");
+      const opts = /poltergeist/i.test(sub) ? ["str", "dex", "int"] : /wraith/i.test(sub) ? ["dex", "int", "cha"] : /guardian/i.test(sub) ? ["wis", "cha"] : [];
+      if (opts.length) { const k = opts.reduce((a, b) => (hm(b) > hm(a) ? b : a)); acts.push(`<span class="hint">Aspect: ${ABIL_NAMES[k]} (best of ${opts.map((x) => ABIL_NAMES[x]).join(", ")}) · save DC ${8 + hpb + hm(k)} · Aspect attack ${hsg(hpb + hm(k))}</span>`); }
+      else acts.push('<span class="hint">Choose a Phantom Calling (subclass) to set your Aspect.</span>');
+    }
     const lists = list.map((e) => `${list.length > 1 ? `<h4 class="gh">${esc(e.cls)} ${e.level}</h4>` : ""}<dl class="rtraits sfeat">${CLASS_FEATURES[e.cls].map(([l, n, t, auto]) => `<dt class="${l > e.level ? "later" : ""}">Level ${l} · ${esc(n)}${auto ? ' <small class="auto">applied automatically</small>' : ""}${l > e.level ? " <small>(not yet)</small>" : ""}</dt><dd class="${l > e.level ? "later" : ""}">${esc(t)}</dd>`).join("")}</dl>`).join("");
     // Fighting styles: a choice for each Fighting Style feature (Fighter, Champion, Paladin, Ranger, College of Swords)
     const slots = styleSlots(c), have = styleIds(c);
@@ -799,7 +811,7 @@ export function mountChar(root, store, { hp = null, onRoll = null, onUse = null,
     return `<div class="gown riders"><small>Add if it hits:</small>${list.map((r) => (r.slot
       ? `<select data-smite aria-label="Divine Smite"><option value="0">No smite</option>${[1, 2, 3, 4, 5].filter((l) => slotsLeft(l) > 0 || sel.smite === l).map((l) => `<option value="${l}" ${sel.smite === l ? "selected" : ""}>Smite, level ${l} slot (${smiteDice(l)})</option>`).join("")}</select>`
       : r.group   // (one of a group: the Blade Flourishes)
-      ? (list.findIndex((x) => x.group === r.group) === list.indexOf(r) ? `<label class="cf"><span>Blade Flourish <small>(once a turn)</small></span><select data-rgroup="${esc(r.group)}"><option value="">No flourish</option>${list.filter((x) => x.group === r.group).map((x) => `<option value="${esc(x.id)}" ${sel.on.has(x.id) ? "selected" : ""} ${x.spend && !(x.left > 0) ? "disabled" : ""}>${esc(x.label)}${x.spend ? ` · ${x.left > 0 ? `${x.left} left` : "none left"}` : ""}</option>`).join("")}</select></label>` : "")
+      ? (list.findIndex((x) => x.group === r.group) === list.indexOf(r) ? `<label class="cf"><span>${esc(GROUP_LABEL[r.group] || r.group)}</span><select data-rgroup="${esc(r.group)}"><option value="">None</option>${list.filter((x) => x.group === r.group).map((x) => `<option value="${esc(x.id)}" ${sel.on.has(x.id) ? "selected" : ""} ${x.spend && !(x.left > 0) ? "disabled" : ""}>${esc(x.label)}${x.spend ? ` · ${x.left > 0 ? `${x.left} left` : "none left"}` : ""}</option>`).join("")}</select></label>` : "")
       : `<label class="check"><input type="checkbox" data-rider="${r.id}" ${sel.on.has(r.id) ? "checked" : ""} ${r.spend && !(r.left > 0) ? "disabled" : ""}> ${esc(r.label)}${r.spend ? ` <small>(${r.left > 0 ? `${r.left} left` : "none left"})</small>` : ""}</label>`)).join("")}</div>`;
   };
 

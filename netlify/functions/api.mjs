@@ -1499,7 +1499,7 @@ export default async (req) => {
           const avail = ridersFor(sheet.char, g ? weaponOf(g) : null), want = Array.isArray(b.riders) ? b.riders.map(String) : [];
           const chosen = oneOfEach(avail.filter((r) => !r.slot && want.includes(r.id)));
           for (const r of chosen.filter((x) => x.spend && !(x.left > 0))) riderNotes.push(`${r.label.replace(/\s*\(.*$/, "")}: none left, so it wasn't added.`);
-          action.onHit = chosen.filter((r) => !r.spend || r.left > 0).map((r) => ({ dice: r.dice, type: r.type, label: r.label.replace(/\s*\(.*$/, ""), spend: r.spend, effect: r.effect }));
+          action.onHit = chosen.filter((r) => !r.spend || r.left > 0).map((r) => ({ dice: r.dice, type: r.type, label: r.label.replace(/\s*\(.*$/, ""), spend: r.spend, effect: r.effect, ...(r.vs ? { vs: r.vs } : {}) }));
           const sm = Math.round(Number(b.smite)) || 0, sl = sheet.slots?.[sm];
           if (sm >= 1 && sm <= 9 && avail.some((r) => r.slot) && sl && sl.max - sl.used > 0) { smiteLv = sm; action.onHit.push({ dice: smiteDice(sm), type: "radiant", label: "Divine Smite", vs: { kinds: ["undead", "fiend"], dice: "1d8", label: "Smite against undead or a fiend" } }); }
           riderBox = { key, raw, sheet };

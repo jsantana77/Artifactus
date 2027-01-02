@@ -34,7 +34,7 @@ export function pcStats(sheet) {
   c.abilities = effAbilities(c);   // (the copy gets the real scores: typed ones plus the race's, and the race's skills)
   c.skills = effSkills(c);
   const P = profBonus(c.info.level);
-  const save = (k) => mod(c.abilities[k]) + (c.saves[k] ? P : 0) + (cxS.auraProt ? Math.max(1, mod(c.abilities.cha)) : 0);
+  const save = (k) => mod(c.abilities[k]) + (c.saves[k] ? P : 0) + (cxS.auraProt ? Math.max(1, mod(c.abilities.cha)) : 0) + (cxS.darkAug && ["str", "dex", "con"].includes(k) ? Math.max(1, mod(c.abilities.int)) : 0);
   const skill = (s) => mod(c.abilities[s[2]]) + P * (c.skills[s[0]] || 0);
   const slots = Object.keys(sheet.slots || {}).map(Number).filter((l) => sheet.slots[l]?.max > 0).sort((a, b) => a - b)
     .map((l) => ({ level: l, max: sheet.slots[l].max, left: Math.max(0, sheet.slots[l].max - (sheet.slots[l].used || 0)) }));

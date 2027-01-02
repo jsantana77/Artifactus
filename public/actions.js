@@ -1,4 +1,4 @@
-import { smiteDice } from "./riders.js";
+import { smiteDice, GROUP_LABEL } from "./riders.js";
 import { areaFrom, areaLabel } from "./aoe.js";
 import { esc } from "./common.js";
 import { classifySpell, scaleSpell, ABIL_NAMES } from "./actionrules.js";
@@ -131,7 +131,7 @@ export function openActionDialog(o) {
     ${o.kind === "attack" && o.riders?.available?.length ? `<fieldset class="actriders"><legend>If it hits, also add</legend>${o.riders.available.filter((r, i, all) => !r.group || all.findIndex((x) => x.group === r.group) === i).map((r) => (r.slot
       ? `<label class="cf"><span>Divine Smite</span><select data-rsmite><option value="0">No smite</option>${[1, 2, 3, 4, 5].filter((l) => o.slots?.[l] && o.slots[l].max - o.slots[l].used > 0).map((l) => `<option value="${l}" ${o.riders.smite === l ? "selected" : ""}>Level ${l} slot: ${smiteDice(l)} radiant (+1d8 vs undead and fiends)</option>`).join("")}</select></label>`
       : r.group   // (one of a group: the Blade Flourishes)
-      ? `<label class="cf"><span>Blade Flourish <small>(once a turn)</small></span><select data-rgroup><option value="">No flourish</option>${o.riders.available.filter((x) => x.group === r.group).map((x) => `<option value="${esc(x.id)}" ${(o.riders.on || []).includes(x.id) ? "selected" : ""} ${x.spend && !(x.left > 0) ? "disabled" : ""}>${esc(x.label)}${x.spend ? ` · ${x.left > 0 ? `${x.left} left` : "none left"}` : ""}</option>`).join("")}</select></label>`
+      ? `<label class="cf"><span>${esc(GROUP_LABEL[r.group] || r.group)}</span><select data-rgroup><option value="">None</option>${o.riders.available.filter((x) => x.group === r.group).map((x) => `<option value="${esc(x.id)}" ${(o.riders.on || []).includes(x.id) ? "selected" : ""} ${x.spend && !(x.left > 0) ? "disabled" : ""}>${esc(x.label)}${x.spend ? ` · ${x.left > 0 ? `${x.left} left` : "none left"}` : ""}</option>`).join("")}</select></label>`
       : `<label class="check"><input type="checkbox" data-rid="${esc(r.id)}" ${(o.riders.on || []).includes(r.id) ? "checked" : ""} ${r.spend && !(r.left > 0) ? "disabled" : ""}> ${esc(r.label)}${r.spend ? ` <small>(${r.left > 0 ? `${r.left} left` : "none left"})</small>` : ""}</label>`)).join("")}
       <p class="hint">Added to the damage only on a hit (doubled with it on a critical hit); a smite's slot or a superiority die is only spent on a hit.</p></fieldset>` : ""}
     <p class="msg bad" data-warn role="alert"></p>

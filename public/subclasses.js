@@ -897,7 +897,16 @@ export const SUBCLASSES = {
  ]
 };
 
-export const CLASS_LIST = Object.keys(SUBCLASSES);
+/* Classes from the DM's own books (third-party and homebrew), added to the menus like the rest: their features are in
+   classfeatures.js and subfeatures.js. */
+Object.assign(SUBCLASSES, {
+  "Blood Hunter": [["Order of the Ghostslayer", "Blood Hunter, 2020"], ["Order of the Lycan", "Blood Hunter, 2020"], ["Order of the Mutant", "Blood Hunter, 2020"], ["Order of the Profane Soul", "Blood Hunter, 2020"]],
+  "Force Wielder": [["Assassin Tradition", "Force Wielder (homebrew)"], ["Consular Tradition", "Force Wielder (homebrew)"], ["Guardian Tradition", "Force Wielder (homebrew)"], ["Marauder Tradition", "Force Wielder (homebrew)"], ["Sentinel Tradition", "Force Wielder (homebrew)"]],
+  "Lingering Soul": [["Calling of the Poltergeist", "The Lingering Soul 1.1"], ["Calling of the Spirit Guardian", "The Lingering Soul 1.1"], ["Calling of the Wraith", "The Lingering Soul 1.1"]],
+  "Polar Werebear": [["Ice Bear", "Polar Werebear (homebrew)"], ["Sea Bear", "Polar Werebear (homebrew)"]],
+});
+
+export const CLASS_LIST = Object.keys(SUBCLASSES).sort();
 
 /* What the abbreviations mean. */
 export const SOURCES = {

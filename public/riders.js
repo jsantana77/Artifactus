@@ -4,12 +4,14 @@ import { classNamed, subclassNamed } from "./subclasses.js";
 import { classList } from "./multiclass.js";
 import { styleIds } from "./styles.js";
 import { classResources, inspirationDie } from "./classfeatures.js";
+const hemocraftDie = (lv) => (lv >= 17 ? "d10" : lv >= 11 ? "d8" : lv >= 5 ? "d6" : "d4");   // (the Blood Hunter table)
 
 export const smiteDice = (slot) => `${Math.min(5, 1 + slot)}d8`;   // 2d8 for a 1st-level slot, +1d8 a level, up to 5d8
 
 /* w is the weapon (weaponOf from gear.js), or null for an attack typed on the sheet (then everything is offered).
    Each: { id, label, dice, type, slot (Divine Smite), spend (the class resource a hit uses up), left (how many of it are left),
-   group (only one of a group per attack: the Blade Flourishes), effect (what else it does: the flourishes' notes) }. */
+   group (only one of a group per attack: the Blade Flourishes, a Crimson Rite), effect (what else it does: the flourishes' notes),
+   vs (more dice against some kinds of creature: the Rite of the Dawn against undead) }. */
 export function ridersFor(c, w) {
   const total = Math.max(1, Math.min(20, Number(c?.info?.level) || 1)), prof = 2 + Math.floor((total - 1) / 4);
   const melee = !w || w.type === "melee", finesseOrRanged = !w || w.type === "ranged" || (w.props || []).includes("finesse");
@@ -38,6 +40,17 @@ export function ridersFor(c, w) {
         if (lv >= 14) add(`fl-${k}6`, `${name} (1d6, Master's Flourish: no Inspiration spent)`, "1d6", wt, { group: "flourish", effect: k });
       }
     }
+    // Blood Hunter: the Crimson Rite on the weapon (one at a time: the player picks the one they've lit), Brand of Sundering
+    if (cls === "Blood Hunter" && lv >= 2) {
+      const die = `1${hemocraftDie(lv)}`, rites = [["Flame", "fire"], ["Frozen", "cold"], ["Storm", "lightning"]];
+      if (lv >= 14) rites.push(["Dead", "necrotic"], ["Oracle", "psychic"], ["Roar", "thunder"]);
+      if (/ghostslayer/i.test(sub) && lv >= 3) rites.push(["Dawn", "radiant"]);
+      for (const [n, t] of rites) add(`rite-${t}`, `Rite of the ${n} (${die} ${t})`, die, t, { group: "rite", ...(n === "Dawn" ? { vs: { kinds: ["undead"], dice: die, label: "Rite of the Dawn against undead" } } : {}) });
+      if (/ghostslayer/i.test(sub) && lv >= 11) add("sunder", `Brand of Sundering (${die}, against your branded creature)`, die, wt);
+    }
+    // Force Wielder: the Marauder's Force Enhanced Strikes (a Force Point for the force die), the Assassin's Sneak Attack (melee)
+    if (cls === "Force Wielder" && /marauder/i.test(sub) && lv >= 6) { const fd = lv >= 17 ? "d10" : lv >= 11 ? "d8" : lv >= 5 ? "d6" : "d4"; add("fenh", `Force Enhanced Strikes (1${fd}, spends a Force Point)`, `1${fd}`, wt, { spend: "force" }); }
+    if (cls === "Force Wielder" && /assassin/i.test(sub) && lv >= 3 && melee) { const n = Math.max(1, Math.ceil(Math.floor(lv / 2) / 2)); add("sneak", `Sneak Attack (${n}d6, Juyo Form)`, `${n}d6`, wt); }
   }
   // Fighting styles: Thrown Weapon Fighting's +2 when the weapon is thrown; Superior Technique's superiority die (a d6)
   const styles = styleIds(c);
@@ -67,3 +80,5 @@ export function oneOfEach(list) {
   const seen = new Set();
   return list.filter((r) => !r.group || (seen.has(r.group) ? false : (seen.add(r.group), true)));
 }
+/* What a group is called in the menus. */
+export const GROUP_LABEL = { flourish: "Blade Flourish (once a turn)", rite: "Crimson Rite (the one lit on this weapon)" };

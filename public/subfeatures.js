@@ -748,6 +748,94 @@ const RAW = `
 6 Power Surge: Store power to add force damage to spells.
 10 Durable Magic: +2 to AC and saves while concentrating on a spell.
 14 Deflecting Shroud: Arcane Deflection also deals force damage around you.
+
+# Blood Hunter
+## Order of the Ghostslayer
+3 Rite of the Dawn: A radiant rite: your weapon sheds bright light 20 ft, you resist necrotic damage, and hits on undead add another hemocraft die.
+3 Curse Specialist: One more use of Blood Maledict, and your curses work on creatures without blood.
+7 Ethereal Step: At the start of your turn, step into the Ethereal for rounds equal to your Intelligence modifier: move through creatures and objects, and see and affect the Ethereal. Once per short rest (twice at 15th).
+11 Brand of Sundering: Rite hits on your branded creature add another hemocraft die, and it can't move through creatures or objects.
+15 Blood Curse of the Exorcist: A curse that frees an ally within 30 ft from being charmed, frightened or possessed (amplified: the culprit takes 3d6 psychic and may be stunned).
+18 Rite Revival: Dropping to 0 hit points with an active rite ends the rite and leaves you at 1 instead.
+## Order of the Lycan
+3 Heightened Senses: Advantage on Perception checks that use hearing or smell.
+3 Hybrid Transformation: Bonus action: your hybrid form for up to an hour, once per short rest: +1 melee damage (+2 at 11th, +3 at 18th) and advantage on Strength checks and saves; resist nonmagical, non-silvered bludgeoning, piercing and slashing; +1 AC without heavy armor; claws (1d6 slashing, 1d8 at 11th) that take your rite and Dexterity, with a bonus-action strike. Below half hit points, a DC 8 Wisdom save each turn or bloodlust makes you attack the nearest creature.
+7 Stalker's Prowess: +10 ft speed, longer jumps, and +1 to hit with your claws (+2 at 11th, +3 at 18th), which count as magical with a rite.
+11 Advanced Transformation: Transform twice per short rest, and regain 1 + Constitution hit points each turn while below half.
+15 Brand of the Voracious: Advantage on the bloodlust save, and advantage on attacks against your branded creature while transformed.
+18 Hybrid Transformation Mastery: Transform at will, for as long as you like, and learn the Blood Curse of the Howl.
+## Order of the Mutant
+3 Formulas: Learn four mutagen formulas (five at 7th, six at 11th, seven at 15th, eight at 18th).
+3 Mutagencraft: Brew a mutagen when you finish a rest (two at 7th, three at 15th); drink one as a bonus action: its effect and side effect last until your next rest.
+7 Strange Metabolism: Immune to poison damage and being poisoned, and once per long rest ignore a mutagen's side effect for a minute.
+11 Brand of Axiom: Your brand ends illusions hiding the creature, and a shapechanged creature must make a Wisdom save or revert and be stunned.
+15 Blood Curse of Corrosion: A curse that poisons a creature (Constitution save each turn); amplified, 4d6 necrotic and again on each failed save.
+18 Exalted Mutation: Bonus action: swap one mutagen in you for another you know, Intelligence modifier times per long rest.
+## Order of the Profane Soul
+3 Otherworldly Patron: Choose a patron (Archfey, Fiend, Great Old One, Undying, Celestial or Hexblade): it shapes your order's features.
+3 Pact Magic: Warlock spells with Intelligence from a few slots that come back on a short rest (1st level at 3rd, 2nd at 7th, 3rd at 13th, 4th at 19th).
+3 Rite Focus: With a rite active, your weapon is your spellcasting focus, with a benefit from your patron.
+7 Mystic Frenzy: After casting a cantrip with your action, make a weapon attack as a bonus action.
+7 Revealed Arcana: Cast your patron's spell (Blur, Scorching Ray, Detect Thoughts, Blindness/Deafness, Lesser Restoration or Branding Smite) with a pact slot, once per long rest.
+11 Brand of the Sapping Scar: Your branded creature has disadvantage on saves against your warlock spells.
+15 Unsealed Arcana: Cast your patron's spell (Slow, Fireball, Haste, Bestow Curse, Revivify or Blink) without a slot, once per long rest.
+18 Blood Curse of the Souleater: When a creature dies within 30 ft, your reaction gives your weapon attacks advantage until your next turn (amplified: regain a spell slot).
+
+# Force Wielder
+## Assassin Tradition
+3 Juyo Form: Sneak Attack with melee weapons (dice from half your level, like a rogue's).
+6 Force Teleport: In dim light or darkness, teleport 60 ft to another shadowy space as a bonus action, with advantage on your next melee attack.
+11 Force Shroud: Action: invisible for up to 10 minutes, until you're hurt, attack, cast or use a force ability.
+17 Juyo Mastery: Reaction: attack a creature within 5 ft when someone else hits it.
+## Consular Tradition
+3 Shii-Cho Form: Saves against your force abilities have disadvantage, and Force Push moves creatures 15 ft.
+6 Saber Throw: Throw your weapon to make two melee attacks at creatures within 30 ft; it comes back.
+11 Force Lightning: 3 Force Points: Lightning Bolt with no material components (+1 point per level higher).
+17 Force Crush: Once per long rest, spend 1 to 10 Force Points: a creature within 30 ft takes 2d10 force per point (Constitution save for half).
+## Guardian Tradition
+3 Soresu Form: Light armor proficiency, keeping Unarmored Defense in it, and Deflect Missiles no longer takes your reaction.
+6 Force Interception: Reaction: leap beside an ally within 15 ft who's hit and cut the damage by 1d10 + your level.
+11 Soresu Mastery: Dropping to 0 hit points, spend 1 Force Point to stay at 1.
+17 Force Barrier: Reaction and 4 Force Points: a barrier on you or someone within 60 ft absorbing ten times your Wisdom modifier in damage (concentration).
+## Marauder Tradition
+3 Ataru Form: Add your ability modifier to off-hand attack damage, and 1 Force Point makes two off-hand attacks.
+6 Force Enhanced Strikes: Once a turn, 1 Force Point adds your force die to a hit.
+11 Ataru Adept: Attack three times when you take the Attack action.
+17 Ataru Mastery: Once a turn, reroll a missed attack with a Force Wielder weapon.
+## Sentinel Tradition
+3 Shien Form: +2 damage with a one-handed Force Wielder weapon and nothing else in hand, and add Wisdom to initiative.
+6 Force Choke: Force Stun also deals your force die + Wisdom damage.
+11 Precognition: Reaction when hit in melee: double Wisdom in your Unarmored Defense against it.
+17 Shien Mastery: Blindsight 10 ft, Force Push as a 15 ft cone that knocks prone, and double Wisdom on Perception checks.
+
+# Lingering Soul
+## Calling of the Poltergeist
+1 Poltergeist Aspect: Your Aspect is Strength, Dexterity or Intelligence; proficiency in Strength saves.
+1 Implements of Anger: Proficiency with three melee weapons (two more at 6th, 11th and 15th).
+1 Haunt: Mage Hand; action: hurl an object up to 10 lb 30 ft (Aspect attack, 1d4 + Aspect, or the weapon's damage), or tear one from a creature's grip (Strength save). Two objects or two throws from 6th.
+6 Spectral Warrior: Bonus action: nearby armor and gear assemble around you and work as if worn.
+11 Phantasmic Force: Hurl a Large or smaller creature 30 ft (Strength save): 1d8 per 10 ft and prone if it hits something, and maybe a second creature. Aspect modifier times per short rest.
+15 Torrent of Rage: For a minute, enemies that come or start within 30 ft take 1d6 slashing, 1d6 piercing and 1d6 bludgeoning. Once per long rest.
+## Calling of the Spirit Guardian
+1 Spirit Guardian Aspect: Your Aspect is Wisdom or Charisma; proficiency in Charisma saves.
+1 Invoke Smite: Action: a weapon within 30 ft deals +1d8 radiant (necrotic if you're evil) on its next hit (more dice at 6th, 11th and 15th).
+1 Sympathetic Mending: Action: heal a creature within 30 ft 1d8 + Aspect (more dice and uses as you level: twice per long rest, up to five).
+6 Divine Barrier: Reaction: add your Aspect to your host's AC or save against an attack, ending the possession.
+11 Consecrated Emanation: For a minute, a 15 ft aura halves enemies' speed and deals 3d6 radiant or necrotic (Wisdom save for half). Once per short rest.
+15 Savior Spirit: Allies within 30 ft regain 1 hit point on a death save of 18 or higher.
+15 Guardian Transformation: For 10 minutes, your host gets your ghostly resistances, immunities, movement through objects and a fly speed. Once per long rest.
+## Calling of the Wraith
+1 Wraith Aspect: Your Aspect is Dexterity, Intelligence or Charisma; proficiency in Intelligence saves.
+1 Scything Claw: Action: an Aspect melee attack for 1d8 + Aspect necrotic, healing you half of it (2d8 at 6th, 3d8 at 11th, 4d8 at 15th).
+6 Shadow of the Grave: Darkvision 60 ft and resistance to cold and necrotic, but disadvantage in direct sunlight; your glow goes out.
+11 Aura of Midnight: Put out flames within 30 ft, Hide as a bonus action in dim light, and gain temporary hit points when a creature dies near you in the dark.
+15 Create Specter: Raise a violently killed humanoid as a specter under your command (up to your Aspect modifier of them).
+
+# Polar Werebear
+## Ice Bear
+1 Ice Bear: +1 Constitution and proficiency in Athletics. Under the full moon, +1 AC and 1d6 temporary hit points.
+## Sea Bear
+1 Sea Bear: +1 Dexterity and proficiency in Survival. Under the full moon, speed 50 ft as a hybrid (60 ft as a bear) and +2 initiative.
 `;
 
 /* { Class: { Subclass: [[level, name, summary, auto], ...] } } */
